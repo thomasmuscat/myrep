@@ -1,0 +1,85 @@
+{
+  "session_name": "Legs Day - Volume + Techniques d'Intensification",
+  "estimated_duration_min": 75,
+  "warmup": {
+    "duration_min": 10,
+    "exercises": [
+      "5 min vélo léger progressif",
+      "2x15 hip circles",
+      "2x10 bodyweight squats",
+      "2x10 leg swings avant/arrière",
+      "2x10 fentes alternées",
+      "1x8 squats barre vide"
+    ]
+  },
+  "main_exercises": [
+    {
+      "name": "Squat",
+      "sets": 5,
+      "reps": "6",
+      "weight_kg": 120,
+      "rpe": 8,
+      "tempo": "2-1-2-0",
+      "rest_seconds": 240,
+      "technique": "pyramid",
+      "notes": "Technique pyramide: Série 1: 100kg x10, Série 2: 110kg x8, Série 3: 120kg x6, Série 4: 130kg x4, Série 5: 140kg x2. Descendre jusqu'à parallèle, genoux alignés avec les pieds."
+    },
+    {
+      "name": "Presse à cuisses",
+      "sets": 4,
+      "reps": "12",
+      "weight_kg": 180,
+      "rpe": 9,
+      "tempo": "2-0-3-0",
+      "rest_seconds": 120,
+      "technique": "dropset",
+      "notes": "Technique dropset: Faire 12 reps à 180kg jusqu'à l'échec, réduire immédiatement à 140kg (continuer), puis 100kg (continuer). Pas de repos entre les drops. Amplitude complète, pieds écartés largeur épaules."
+    },
+    {
+      "name": "Extension de jambes",
+      "sets": 3,
+      "reps": "15",
+      "weight_kg": 60,
+      "rpe": 8,
+      "technique": "superset",
+      "rest_seconds": 0,
+      "tempo": "2-1-2-1",
+      "notes": "SUPERSET 1/2: Enchaîner immédiatement avec curl de jambes. Extension complète en haut avec contraction 1 sec."
+    },
+    {
+      "name": "Curl de jambes",
+      "sets": 3,
+      "reps": "15",
+      "weight_kg": 45,
+      "rpe": 8,
+      "technique": "superset",
+      "rest_seconds": 90,
+      "tempo": "2-1-3-1",
+      "notes": "SUPERSET 2/2: Repos de 90s après ce deuxième exercice. Tempo lent en excentrique pour maximiser tension. Contracter ischio-jambiers en position haute."
+    },
+    {
+      "name": "Fentes",
+      "sets": 3,
+      "reps": "12",
+      "weight_kg": 20,
+      "rpe": 7,
+      "technique": "standard",
+      "rest_seconds": 90,
+      "tempo": "2-0-2-0",
+      "notes": "Fentes alternées avec haltères. 12 reps par jambe. Genou avant aligné avec la cheville, descente contrôlée jusqu'à 90°."
+    },
+    {
+      "name": "Mollets debout",
+      "sets": 4,
+      "reps": "20",
+      "weight_kg": 100,
+      "rpe": 8,
+      "technique": "restpause",
+      "rest_seconds": 120,
+      "tempo": "2-1-2-1",
+      "notes": "Technique rest-pause: Faire 20 reps, repos 15s, continuer 10-12 reps, repos 15s, continuer 6-8 reps. Amplitude maximale, pause 2s en position haute."
+    }
+  ],
+  "progression_plan": "Semaine prochaine: Pyramide squat - si série à 120kg passe à RPE 7, commencer à 105kg. Dropset presse - si réussis à faire 15 reps sur la première série, augmenter à 190kg. Superset quadri/ischio - viser 4 séries au lieu de 3. Fentes - passer à 24kg par haltère. Rest-pause mollets - ajouter 10kg si RPE < 8. Objectif global: +8% volume total vs cette semaine.",
+  "coaching_notes": "Séance jambes intensive avec techniques avancées pour maximiser hypertrophie et volume. CRITICAL: Échauffement prolongé obligatoire pour prévenir blessures. Hydratation constante (600-800ml pendant séance). Techniques dropset et rest-pause très exigeantes - bien gérer fatigue centrale. Post-workout: 30-40g protéines + 60-80g glucides dans l'heure qui suit. Prévoir 72h repos avant prochaine séance jambes. Si douleurs genoux sur squat, réduire amplitude ou passer à front squat. Étirements quadriceps, ischio-jambiers, fessiers en fin de séance (maintenir 30-45s par muscle). Sommeil 8h+ recommandé pour récupération optimale."
+}

@@ -1,0 +1,95 @@
+{
+  "session_name": "Push Day - Hypertrophie Pectoraux & Épaules",
+  "estimated_duration_min": 65,
+  "warmup": {
+    "duration_min": 8,
+    "exercises": [
+      "5 min vélo léger (Z2)",
+      "2x10 rotations épaules avant/arrière",
+      "2x10 Pompes au sol",
+      "2x15 bande élastique pull-apart",
+      "1x10 développé barre vide"
+    ]
+  },
+  "main_exercises": [
+    {
+      "name": "Développé couché",
+      "sets": 4,
+      "reps": "8",
+      "weight_kg": 80,
+      "rpe": 8,
+      "tempo": "2-1-2-0",
+      "rest_seconds": 180,
+      "technique": "standard",
+      "notes": "Descente contrôlée jusqu'aux tétons, barre en ligne verticale, pieds bien ancrés au sol. Prise largeur épaules +10cm."
+    },
+    {
+      "name": "Développé incliné",
+      "sets": 4,
+      "reps": "10-12",
+      "weight_kg": 28,
+      "rpe": 7,
+      "tempo": "2-0-3-0",
+      "rest_seconds": 120,
+      "technique": "standard",
+      "notes": "Banc incliné à 30°, amplitude complète, coudes à 45° du corps. Contracter 1 seconde en haut."
+    },
+    {
+      "name": "Écarté avec haltères",
+      "sets": 3,
+      "reps": "15",
+      "weight_kg": 15,
+      "rpe": 8,
+      "tempo": "2-1-3-1",
+      "rest_seconds": 90,
+      "technique": "standard",
+      "notes": "Focus sur l'étirement en position haute et la contraction maximale. Maintenir légère flexion des coudes."
+    },
+    {
+      "name": "Développé militaire",
+      "sets": 4,
+      "reps": "8",
+      "weight_kg": 50,
+      "rpe": 8,
+      "tempo": "2-0-2-0",
+      "rest_seconds": 150,
+      "technique": "standard",
+      "notes": "Position stricte, gainage abdominal, pas de rebond. Barre part du haut des pectoraux jusqu'à extension complète."
+    },
+    {
+      "name": "Élévation latérale",
+      "sets": 3,
+      "reps": "12-15",
+      "weight_kg": 12,
+      "rpe": 7,
+      "tempo": "2-1-3-0",
+      "rest_seconds": 90,
+      "technique": "dropset",
+      "notes": "Coudes légèrement fléchis, monter jusqu'à hauteur des épaules. Technique dropset: après échec, réduire de 20% et continuer."
+    },
+    {
+      "name": "Oiseau",
+      "sets": 3,
+      "reps": "15-20",
+      "weight_kg": 10,
+      "rpe": 6,
+      "tempo": "2-1-2-1",
+      "rest_seconds": 60,
+      "technique": "standard",
+      "notes": "Penché en avant, coudes hauts, rotation externe en fin de mouvement. Travail deltoïdes postérieurs."
+    },
+    {
+      "name": "Extension triceps",
+      "sets": 3,
+      "reps": "12-15",
+      "weight_kg": 25,
+      "rpe": 7,
+      "tempo": "2-1-2-1",
+      "rest_seconds": 75,
+      "technique": "standard",
+      "notes": "Coudes fixes, écarter la corde en bas pour maximiser la contraction. Extension complète."
+    }
+  ],
+  "progression_plan": "Semaine prochaine: Si les 4 séries de développé couché passent à RPE 7-8 avec bonne technique, augmenter de 2.5kg. Pour le développé incliné haltères, viser 4x12 avant d'augmenter à 30kg. Si élévations latérales trop faciles à RPE 7, passer à 14kg. Objectif: volume total +5% par rapport à cette séance.",
+  "coaching_notes": "Séance axée sur l'hypertrophie du haut du corps (push pattern). Prioriser la connexion esprit-muscle sur la qualité des reps. Bien s'hydrater (500ml pendant la séance). Consommer 25-30g de protéines + 40-50g de glucides dans les 90 minutes post-entraînement. Prévoir minimum 48h avant de resolliciter ces groupes musculaires. Si douleur épaule, réduire l'amplitude sur les exercices de presse. Étirements légers en fin de séance (pectoraux, deltoïdes antérieurs, triceps)."
+}
