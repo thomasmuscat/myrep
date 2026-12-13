@@ -5,11 +5,8 @@ import { ArrowLeft, Send, Brain, Sparkles, Dumbbell, Clock, Calendar, Play } fro
 import { router, useFocusEffect } from 'expo-router';
 import Animated, { FadeInDown, FadeInUp, useAnimatedStyle, useSharedValue, withRepeat, withTiming, Easing } from 'react-native-reanimated';
 import { saveWorkout } from '../../components/WorkoutStorage';
-import PerformanceAnalyticsService from '../../components/PerformanceAnalyticsService';
 import { aiSubscriptionService } from '../../components/AISubscriptionService';
 import { getCurrentUser } from '../../components/SupabaseAuthService';
-import { createWorkout, addExerciseToWorkout } from '../../components/SupabaseWorkoutService';
-import { supabase } from '../../components/SupabaseClient';
 import { openAICoachingService } from '../../components/OpenAICoachingService';
 
 // Types pour les messages du chat
@@ -291,7 +288,6 @@ export default function AiCoachScreen() {
   const [hasAIAccess, setHasAIAccess] = useState(false);
   const [userProfile, setUserProfile] = useState<any>(null);
   const scrollViewRef = useRef<ScrollView>(null);
-  const performanceService = useRef(PerformanceAnalyticsService.getInstance()).current;
 
   // Suggestions rapides pour aider l'utilisateur
   const quickSuggestions: QuickSuggestion[] = [
@@ -310,12 +306,8 @@ export default function AiCoachScreen() {
         if (user) {
           setUserId(user.id);
 
-          const { data: profile } = await supabase
-            .from('user_profiles')
-            .select('*')
-            .eq('user_id', user.id)
-            .maybeSingle();
-
+          // La table `user_profiles` n'existe pas : le profil vient de `profiles` (+ profil étendu).
+          const profile = await openAICoachingService.getUserProfile();
           setUserProfile(profile);
 
           console.log('🔍 Chargement abonnement IA...');
@@ -473,31 +465,28 @@ export default function AiCoachScreen() {
     } finally {
       setIsTyping(false);
     }
-  }, [inputText, userId, userProfile, performanceService]);
+  }, [inputText, userId, userProfile]);
 
   const saveRecommendedWorkout = async (workout: RecommendedWorkout) => {
     if (!userId) return;
 
     try {
-      const savedWorkout = await createWorkout(userId, {
+      // Une seule fonction d'écriture : la charge proposée par l'IA est désormais conservée.
+      const savedWorkout = await saveWorkout({
         name: workout.name,
         description: workout.description,
-        duration_minutes: workout.duration,
+        duration: workout.duration,
         category: workout.category,
         difficulty: 'intermediate',
-      });
-
-      for (let i = 0; i < workout.exercises.length; i++) {
-        const ex = workout.exercises[i];
-        await addExerciseToWorkout(savedWorkout.id, {
+        exercises: workout.exercises.map(ex => ({
           name: ex.name,
           sets: ex.sets,
           reps: ex.reps,
-          rest_seconds: ex.restTime,
+          weight: ex.weight,
+          restTime: ex.restTime,
           notes: ex.notes || '',
-          order_index: i,
-        });
-      }
+        })),
+      });
 
       const aiMessage: Message = {
         id: Date.now().toString(),
@@ -531,25 +520,22 @@ export default function AiCoachScreen() {
     if (!userId) return;
 
     try {
-      const savedWorkout = await createWorkout(userId, {
+      // Une seule fonction d'écriture : la charge proposée par l'IA est désormais conservée.
+      const savedWorkout = await saveWorkout({
         name: workout.name,
         description: workout.description,
-        duration_minutes: workout.duration,
+        duration: workout.duration,
         category: workout.category,
         difficulty: 'intermediate',
-      });
-
-      for (let i = 0; i < workout.exercises.length; i++) {
-        const ex = workout.exercises[i];
-        await addExerciseToWorkout(savedWorkout.id, {
+        exercises: workout.exercises.map(ex => ({
           name: ex.name,
           sets: ex.sets,
           reps: ex.reps,
-          rest_seconds: ex.restTime,
+          weight: ex.weight,
+          restTime: ex.restTime,
           notes: ex.notes || '',
-          order_index: i,
-        });
-      }
+        })),
+      });
 
       router.push(`/workout/${savedWorkout.id}`);
     } catch (error) {

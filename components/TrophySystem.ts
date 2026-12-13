@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './SupabaseClient';
 import { getWorkoutHistory, WorkoutHistory } from './WorkoutStorage';
+import { summarizeHistory, maxDayStreak } from './WorkoutMetrics';
 import { getTrophyIconUrl, TrophyCategory, TrophyTier } from './TrophyIcons';
 
 // Interface pour les conditions de déverrouillage des trophées
@@ -310,9 +311,13 @@ export const getRecentTrophies = async (limit: number = 5): Promise<RecentTrophy
     
     if (recentTrophiesJson) {
       const recentTrophies: RecentTrophy[] = JSON.parse(recentTrophiesJson);
-      
+
+      // Ne conserver que les trophées réellement débloqués (élimine les anciens trophées de test).
+      const unlockedIds = new Set((await getUnlockedTrophies()).map(t => t.id));
+
       // Trier par date de déverrouillage (plus récent en premier)
       return recentTrophies
+        .filter(t => unlockedIds.has(t.id))
         .sort((a, b) => new Date(b.unlockedAt).getTime() - new Date(a.unlockedAt).getTime())
         .slice(0, limit);
     }
@@ -444,123 +449,22 @@ export const checkAndUpdateTrophies = async (): Promise<void> => {
       }
     }
     
-    // Pour les tests, débloquer quelques trophées
-    const userKey = await getUserStorageKey(RECENT_TROPHIES_KEY);
-    const recentTrophiesJson = await AsyncStorage.getItem(userKey);
-    
-    if (!recentTrophiesJson) {
-      // Débloquer quelques trophées pour les tests
-      const testTrophies: RecentTrophy[] = [
-        {
-          ...trophiesData.find(t => t.id === 'reps_3')!, // 10K Répétitions
-          isUnlocked: true,
-          progress: 10000,
-          unlockedAt: new Date().toISOString()
-        },
-        {
-          ...trophiesData.find(t => t.id === 'performance_2')!, // Défi 100 kg
-          isUnlocked: true,
-          progress: 100,
-          unlockedAt: new Date(Date.now() - 86400000).toISOString() // Hier
-        }
-      ];
-      
-      await AsyncStorage.setItem(userKey, JSON.stringify(testTrophies));
-    }
+    // Le bloc qui « débloquait » d'office « 10K Répétitions » et « Défi 100 kg » pour
+    // tester l'interface a été retiré : ces faux trophées apparaissaient chez tous les nouveaux
+    // utilisateurs. Les entrées déjà enregistrées sont filtrées dans getRecentTrophies().
   } catch (error) {
     console.error('Erreur lors de la vérification et de la mise à jour des trophées:', error);
   }
 };
 
-// Calculer les statistiques pour les trophées
+// Statistiques des trophées : mêmes calculs que l'accueil et l'historique (séries réellement faites).
 const calculateTrophyStats = (history: WorkoutHistory[]) => {
-  // Nombre total de séances
-  const totalWorkouts = history.length;
-  
-  // Nombre total de répétitions
-  let totalReps = 0;
-  
-  // Poids maximum soulevé
-  let maxWeight = 0;
-  
-  // Durée totale d'entraînement
-  let totalDuration = 0;
-  
-  // Calculer les statistiques à partir de l'historique
-  history.forEach(entry => {
-    // Ajouter la durée
-    totalDuration += entry.duration;
-    
-    // Calculer les répétitions et le poids maximum
-    entry.exercises.forEach(exercise => {
-      // Répétitions totales pour cet exercice
-      const exerciseReps = exercise.sets * exercise.reps;
-      totalReps += exerciseReps;
-      
-      // Vérifier si c'est le poids maximum
-      if (exercise.weight > maxWeight) {
-        maxWeight = exercise.weight;
-      }
-    });
-  });
-  
-  // Calculer la série maximale de jours consécutifs
-  const maxStreak = calculateMaxStreak(history);
-  
+  const summary = summarizeHistory(history);
   return {
-    totalWorkouts,
-    totalReps,
-    maxWeight,
-    totalDuration,
-    maxStreak
+    totalWorkouts: summary.workouts,
+    totalReps: summary.reps,
+    maxWeight: summary.maxWeight,
+    totalDuration: summary.minutes,
+    maxStreak: maxDayStreak(history),
   };
-};
-
-// Calculer la série maximale de jours consécutifs
-const calculateMaxStreak = (history: WorkoutHistory[]): number => {
-  if (history.length === 0) return 0;
-  
-  // Trier l'historique par date
-  const sortedHistory = [...history].sort((a, b) => 
-    new Date(a.date).getTime() - new Date(b.date).getTime()
-  );
-  
-  // Convertir les dates en objets Date et les regrouper par jour
-  const workoutDays = new Set<string>();
-  
-  sortedHistory.forEach(entry => {
-    const date = new Date(entry.date);
-    const dateString = `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
-    workoutDays.add(dateString);
-  });
-  
-  // Convertir en tableau de dates
-  const days = Array.from(workoutDays).map(dateStr => {
-    const [year, month, day] = dateStr.split('-').map(Number);
-    return new Date(year, month - 1, day);
-  }).sort((a, b) => a.getTime() - b.getTime());
-  
-  // Calculer la série maximale
-  let currentStreak = 1;
-  let maxStreak = 1;
-  
-  for (let i = 1; i < days.length; i++) {
-    const prevDay = days[i - 1];
-    const currentDay = days[i];
-    
-    // Vérifier si les jours sont consécutifs
-    const diffTime = currentDay.getTime() - prevDay.getTime();
-    const diffDays = diffTime / (1000 * 60 * 60 * 24);
-    
-    if (diffDays === 1) {
-      // Jours consécutifs
-      currentStreak++;
-      maxStreak = Math.max(maxStreak, currentStreak);
-    } else {
-      // Série interrompue
-      currentStreak = 1;
-    }
-  }
-  
-  return maxStreak;
 };

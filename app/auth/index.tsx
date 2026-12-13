@@ -93,12 +93,9 @@ export default function Login() {
             <Text style={styles.loginButtonText}>Se connecter</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.guestButton}
-            onPress={() => router.replace('/(tabs)')}
-          >
-            <Text style={styles.guestButtonText}>Continuer sans compte</Text>
-          </TouchableOpacity>
+          {/* « Continuer sans compte » retiré : sans session, aucun écran ne pouvait charger ni
+              enregistrer de données (séances, historique, IA). Un vrai mode invité nécessiterait
+              un stockage local dédié — voir le plan d'amélioration. */}
         </View>
       </View>
       </ImageBackground>

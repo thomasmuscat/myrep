@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, TextInput, ActivityIndicator } from 'react-native';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { ArrowLeft, Weight, Ruler, Calendar, Target, Check } from 'lucide-react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { signUp } from '../../components/SupabaseAuthService';
-import { createProfile } from '../../components/SupabaseProfileService';
+import { supabase } from '../../components/SupabaseClient';
+import { getRegistrationDraft, clearRegistrationDraft } from '../../components/RegistrationDraft';
 
 export default function RegisterStep2() {
-  const params = useLocalSearchParams();
-  const { name, email, password } = params;
+  const draft = getRegistrationDraft();
   
   const [age, setAge] = useState<string>('');
   const [weight, setWeight] = useState<string>('');
@@ -16,6 +16,7 @@ export default function RegisterStep2() {
   const [level, setLevel] = useState<string | null>(null);
   const [goal, setGoal] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   // Options pour le niveau
@@ -62,42 +63,48 @@ export default function RegisterStep2() {
       return;
     }
     
+    if (!draft) {
+      // Brouillon perdu (rechargement de page, retour arrière…) : on renvoie à l'étape 1.
+      setError('Votre session d\'inscription a expiré. Merci de recommencer.');
+      router.replace('/auth/register');
+      return;
+    }
+
     try {
       setIsLoading(true);
       setError(null);
 
-      const { data: authData, error: authError } = await signUp(email as string, password as string);
-
-      if (authError || !authData.user) {
-        throw authError || new Error('Erreur lors de la création du compte');
-      }
-
-      await createProfile({
-        id: authData.user.id,
-        email: email as string,
-        full_name: name as string,
+      const profileData = {
+        full_name: draft.name,
         age: ageNum,
         weight: weightNum,
         height: heightNum,
         fitness_level: level,
         goals: [goal],
-      });
+      };
 
-      const { supabase } = await import('../../components/SupabaseClient');
-      await supabase.from('users').insert([{
-        id: authData.user.id,
-        name: name as string,
-        email: email as string,
-        age: ageNum,
-        weight: weightNum,
-        height: heightNum,
-        level: level,
-        goal: goal,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      }]);
+      // `signUp` renvoie directement `{ user, session }` (l'ancien code lisait `data.user`,
+      // ce qui provoquait une erreur systématique après la création du compte).
+      const { user, session } = await signUp(draft.email, draft.password, profileData);
 
-      router.replace('/(tabs)/');
+      if (!user) {
+        throw new Error('Erreur lors de la création du compte');
+      }
+
+      if (session) {
+        // Filet de sécurité si le trigger `handle_new_user` n'est pas encore déployé.
+        const { error: profileError } = await supabase
+          .from('profiles')
+          .upsert({ id: user.id, email: draft.email, ...profileData }, { onConflict: 'id' });
+        if (profileError) console.warn('Profil non enregistré côté client :', profileError.message);
+
+        clearRegistrationDraft();
+        router.replace('/(tabs)');
+      } else {
+        // Confirmation d'e-mail activée dans Supabase : pas de session tant que l'e-mail n'est pas validé.
+        clearRegistrationDraft();
+        setInfo(`Un e-mail de confirmation a été envoyé à ${draft.email}. Validez-le puis connectez-vous.`);
+      }
     } catch (error: any) {
       console.error('Erreur lors de l\'inscription:', error);
       setError(error.message || 'Une erreur est survenue lors de l\'inscription');
@@ -126,6 +133,11 @@ export default function RegisterStep2() {
 
         <View style={styles.formContainer}>
           {error && <Text style={styles.errorText}>{error}</Text>}
+          {info && (
+            <TouchableOpacity onPress={() => router.replace('/auth/login-form')} accessibilityRole="button">
+              <Text style={[styles.errorText, { color: '#2F6B3A' }]}>{info}{'\n'}Aller à la connexion</Text>
+            </TouchableOpacity>
+          )}
           
           <Animated.View entering={FadeInDown.delay(100).springify()}>
             <Text style={styles.sectionTitle}>

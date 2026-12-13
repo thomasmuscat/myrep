@@ -6,7 +6,7 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
 import { getWorkoutHistory, WorkoutHistory, deleteHistoryEntry } from '../../components/WorkoutStorage';
-import { getCurrentUser } from '../../components/SupabaseAuthService';
+import { summarizeHistory, exerciseReps, exerciseSets } from '../../components/WorkoutMetrics';
 
 const { width } = Dimensions.get('window');
 
@@ -60,7 +60,7 @@ export default function HistoryScreen() {
       case 'Semaine':
         // Séances de la semaine en cours
         const startOfWeek = new Date(now);
-        startOfWeek.setDate(now.getDate() - now.getDay());
+        startOfWeek.setDate(now.getDate() - ((now.getDay() + 6) % 7)); // semaine du lundi
         startOfWeek.setHours(0, 0, 0, 0);
         
         return workoutHistory.filter(item => 
@@ -90,32 +90,15 @@ export default function HistoryScreen() {
     }
   };
 
-  // Calculer les statistiques totales pour l'historique filtré
+  // Statistiques de la période, calculées sur les séries réellement effectuées.
   const calculateTotalStats = () => {
-    const filteredData = getFilteredHistory();
-    
-    let totalExercises = 0;
-    let totalSets = 0;
-    let totalReps = 0;
-    let totalDuration = 0;
-    
-    filteredData.forEach(item => {
-      const exercises = item.exercises;
-      totalExercises += exercises.length;
-      totalDuration += item.duration;
-      
-      exercises.forEach(exercise => {
-        totalSets += exercise.sets;
-        totalReps += exercise.sets * exercise.reps;
-      });
-    });
-    
+    const summary = summarizeHistory(getFilteredHistory());
     return {
-      workouts: filteredData.length,
-      exercises: totalExercises,
-      sets: totalSets,
-      reps: totalReps,
-      duration: totalDuration
+      workouts: summary.workouts,
+      exercises: summary.exercises,
+      sets: summary.sets,
+      reps: summary.reps,
+      duration: summary.minutes
     };
   };
 
@@ -144,12 +127,14 @@ export default function HistoryScreen() {
             console.log('🗑️ Bouton Supprimer cliqué');
             try {
               console.log('🗑️ Appel de deleteHistoryEntry...');
-              await deleteHistoryEntry(historyId);
-              console.log('🗑️ Suppression réussie, rechargement...');
-              setTimeout(() => {
-                loadWorkoutHistory();
-                console.log('🗑️ Rechargement lancé');
-              }, 100);
+              // Auparavant un « succès » était affiché même quand la base refusait la suppression
+              // (aucune politique RLS DELETE sur workout_history).
+              const deleted = await deleteHistoryEntry(historyId);
+              if (!deleted) {
+                Alert.alert('Suppression impossible', 'Cette séance n\'a pas pu être supprimée. Réessayez plus tard.');
+                return;
+              }
+              setWorkoutHistory(prev => prev.filter(item => item.id !== historyId));
             } catch (error) {
               console.error('🗑️ Erreur lors de la suppression de l\'historique:', error);
             }
@@ -284,7 +269,7 @@ export default function HistoryScreen() {
                   <View style={styles.historyWorkoutStat}>
                     <Activity size={16} color="#9CA3AF" />
                     <Text style={styles.historyWorkoutStatText}>
-                      {historyItem.exercises.reduce((total, ex) => total + (ex.sets * ex.reps), 0)} répétitions
+                      {historyItem.exercises.reduce((total, ex) => total + exerciseReps(ex), 0)} répétitions
                     </Text>
                   </View>
                 </View>
@@ -293,7 +278,9 @@ export default function HistoryScreen() {
                   <Text style={styles.historyWorkoutExercisesTitle}>Exercices réalisés:</Text>
                   {historyItem.exercises.slice(0, 3).map((exercise, idx) => (
                     <Text key={idx} style={styles.historyWorkoutExerciseItem}>
-                      • {exercise.name}: {exercise.sets} × {exercise.reps} ({exercise.weight > 0 ? `${exercise.weight} kg` : 'Poids du corps'})
+                      • {exercise.name} : {exercise.performed_sets?.length
+                        ? exercise.performed_sets.map(set => set.weight > 0 ? `${set.reps}×${set.weight} kg` : `${set.reps}`).join(' · ')
+                        : `${exerciseSets(exercise)} × ${exercise.reps}${exercise.weight > 0 ? ` (${exercise.weight} kg)` : ''}`}
                     </Text>
                   ))}
                   {historyItem.exercises.length > 3 && (

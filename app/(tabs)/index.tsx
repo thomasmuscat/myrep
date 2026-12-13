@@ -11,6 +11,7 @@ import { getProfile } from '../../components/SupabaseProfileService';
 import { getRecentTrophies, RecentTrophy, checkAndUpdateTrophies } from '../../components/TrophySystem';
 import { TrophyTier } from '../../components/TrophyIcons';
 import * as WorkoutStorage from '../../components/WorkoutStorage';
+import { summarizeHistory, weeklyAverage, currentWeekByDay } from '../../components/WorkoutMetrics';
 
 const { width } = Dimensions.get('window');
 
@@ -23,7 +24,8 @@ export default function HomeScreen() {
   const [loading, setLoading] = useState(true);
   const [recentTrophies, setRecentTrophies] = useState<RecentTrophy[]>([]);
   const [weeklyProgress, setWeeklyProgress] = useState<number[]>([0, 0, 0, 0, 0, 0, 0]);
-  const [activeDay, setActiveDay] = useState<number>(new Date().getDay());
+  /** Index du jour courant, lundi = 0. */
+  const [activeDay, setActiveDay] = useState<number>((new Date().getDay() + 6) % 7);
   const [stats, setStats] = useState({
     totalWeight: 0,
     totalDuration: 0,
@@ -120,95 +122,25 @@ export default function HomeScreen() {
     }
   };
 
-  // Calculer les statistiques basées sur l'historique des séances
+  // Statistiques calculées à partir des séries RÉELLEMENT effectuées (module partagé).
   const calculateStats = (history: WorkoutStorage.WorkoutHistory[]) => {
-    // Calculer le nombre total de répétitions et le poids total
-    let totalReps = 0;
-    let totalWeight = 0;
-    let totalDuration = 0;
-    let maxWeight = 0;
-    
-    history.forEach(entry => {
-      totalDuration += entry.duration;
-      
-      entry.exercises.forEach(exercise => {
-        const repsPerExercise = exercise.sets * exercise.reps;
-        totalReps += repsPerExercise;
-        totalWeight += exercise.weight * repsPerExercise;
-        
-        // Trouver le poids maximum soulevé
-        if (exercise.weight > maxWeight) {
-          maxWeight = exercise.weight;
-        }
-      });
-    });
-    
-    // Convertir le poids total en tonnes
-    const totalWeightInTons = totalWeight / 1000;
-    
-    // Calculer le rapport poids-puissance (poids maximum / nombre total de répétitions)
-    // Une formule simplifiée pour l'exemple
-    const powerToWeightRatio = totalReps > 0 ? (maxWeight / (totalReps / 100)).toFixed(2) : 0;
-    
-    // Calculer la moyenne de séances par semaine
-    const weeklyAverage = calculateWeeklyAverage(history);
-    
+    const summary = summarizeHistory(history);
     setStats({
-      totalWeight: totalWeightInTons,
-      totalDuration,
-      powerToWeightRatio: Number(powerToWeightRatio),
-      totalReps,
-      totalWorkouts: history.length,
-      weeklyAverage
-     });
+      totalWeight: summary.volumeKg / 1000,
+      totalDuration: summary.minutes,
+      // L'ancien « rapport poids-puissance » (charge max ÷ reps/100) n'avait pas de sens
+      // physique et n'était pas affiché : il est retiré.
+      powerToWeightRatio: 0,
+      totalReps: summary.reps,
+      totalWorkouts: summary.workouts,
+      weeklyAverage: weeklyAverage(history),
+    });
   };
 
-  // Calculer la moyenne de séances par semaine
-  const calculateWeeklyAverage = (history: WorkoutStorage.WorkoutHistory[]): number => {
-    if (history.length === 0) return 0;
-    
-    // Trouver la date de la première séance
-    const dates = history.map(entry => new Date(entry.date).getTime());
-    const oldestDate = new Date(Math.min(...dates));
-    const now = new Date();
-    
-    // Calculer le nombre de semaines depuis la première séance
-    const msInWeek = 1000 * 60 * 60 * 24 * 7;
-    const weeksDiff = Math.max(1, Math.ceil((now.getTime() - oldestDate.getTime()) / msInWeek));
-    
-    // Calculer la moyenne
-    return parseFloat((history.length / weeksDiff).toFixed(1));
-  };
-
-  // Calculer la progression hebdomadaire
+  // Séances par jour de la semaine en cours (lundi → dimanche).
   const calculateWeeklyProgress = (history: WorkoutStorage.WorkoutHistory[]) => {
-    // Initialiser un tableau pour compter les séances par jour de la semaine
-    const daysOfWeek = [0, 0, 0, 0, 0, 0, 0]; // [Dimanche, Lundi, ..., Samedi]
-    
-    // Obtenir la date de début de la semaine actuelle (dimanche)
-    const today = new Date();
-    const startOfWeek = new Date(today);
-    startOfWeek.setDate(today.getDate() - today.getDay()); // Revenir au dimanche
-    startOfWeek.setHours(0, 0, 0, 0);
-    
-    // Filtrer les séances de la semaine actuelle
-    const thisWeekWorkouts = history.filter(entry => {
-      const entryDate = new Date(entry.date);
-      return entryDate >= startOfWeek;
-    });
-    
-    // Compter les séances par jour
-    thisWeekWorkouts.forEach(entry => {
-      const entryDate = new Date(entry.date);
-      const dayOfWeek = entryDate.getDay(); // 0 = Dimanche, 1 = Lundi, etc.
-      daysOfWeek[dayOfWeek]++;
-    });
-    
-    // Mettre à jour l'état
-    setWeeklyProgress(daysOfWeek);
-    
-    // Définir le jour actif (aujourd'hui)
-    setActiveDay(today.getDay());
+    setWeeklyProgress(currentWeekByDay(history));
+    setActiveDay((new Date().getDay() + 6) % 7);
   };
 
   // Recharger les séances à chaque fois que l'écran est affiché
@@ -329,7 +261,7 @@ export default function HomeScreen() {
                         key={index}
                         style={[
                           styles.dayLabel,
-                          (index + 1) % 7 === activeDay ? styles.activeDayLabel : null
+                          index === activeDay ? styles.activeDayLabel : null
                         ]}
                       >
                         {day}
@@ -337,7 +269,7 @@ export default function HomeScreen() {
                     ))}
                   </View>
                   <View style={styles.progressBars}>
-                    {weeklyProgress.slice(1).concat(weeklyProgress.slice(0, 1)).map((height, index) => {
+                    {weeklyProgress.map((height, index) => {
                       const maxHeight = Math.max(...weeklyProgress);
                       const relativeHeight = maxHeight > 0 ? height / maxHeight : 0;
 
@@ -347,7 +279,7 @@ export default function HomeScreen() {
                             style={[
                               styles.progressBar,
                               { height: `${relativeHeight * 100}%` },
-                              (index + 1) % 7 === activeDay ? styles.activeBar : null
+                              index === activeDay ? styles.activeBar : null
                             ]}
                           />
                         </View>
@@ -389,29 +321,17 @@ export default function HomeScreen() {
                       </TouchableOpacity>
                     ))
                   ) : (
-                    <>
-                      <TouchableOpacity
-                        style={styles.achievementCard}
-                        onPress={() => router.push('/profile')}
-                      >
-                        <View style={styles.achievementIconContainer}>
-                          <Award size={24} color="#FFD700" />
-                        </View>
-                        <Text style={styles.achievementTitle}>10K Reps</Text>
-                        <Text style={styles.achievementDesc}>Complétez 10 000 répétitions</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.achievementCard}
-                        onPress={() => router.push('/profile')}
-                      >
-                        <View style={styles.achievementIconContainer}>
-                          <Activity size={24} color="#648564" />
-                        </View>
-                        <Text style={styles.achievementTitle}>Série</Text>
-                        <Text style={styles.achievementDesc}>7 jours consécutifs</Text>
-                      </TouchableOpacity>
-                    </>
+                    // Auparavant deux faux trophées étaient affichés ici même sans aucune séance.
+                    <TouchableOpacity
+                      style={styles.achievementCard}
+                      onPress={() => router.push('/profile')}
+                    >
+                      <View style={styles.achievementIconContainer}>
+                        <Award size={24} color="#648564" />
+                      </View>
+                      <Text style={styles.achievementTitle}>Premier trophée</Text>
+                      <Text style={styles.achievementDesc}>Terminez une séance pour débloquer vos premiers trophées.</Text>
+                    </TouchableOpacity>
                   )}
                 </View>
               </Animated.View>

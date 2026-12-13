@@ -10,6 +10,9 @@ import { getProfile } from '../../components/SupabaseProfileService';
 import { getUserTrophies, getUnlockedTrophies, getInProgressTrophies, Trophy as TrophyType, checkAndUpdateTrophies } from '../../components/TrophySystem';
 import { TrophyCategory, TrophyTier } from '../../components/TrophyIcons';
 import { aiSubscriptionService, AISubscriptionPlan, UserAISubscription } from '../../components/AISubscriptionService';
+import { getWorkoutHistory } from '../../components/WorkoutStorage';
+import { summarizeHistory } from '../../components/WorkoutMetrics';
+import BluetoothManager from '../../components/BluetoothManager';
 
 // Interface pour les données du profil utilisateur
 interface UserProfile {
@@ -21,6 +24,7 @@ interface UserProfile {
   height?: number;
   level?: string;
   goal?: string;
+  createdAt?: string;
 }
 
 export default function ProfileScreen() {
@@ -38,10 +42,13 @@ export default function ProfileScreen() {
   const [availablePlans, setAvailablePlans] = useState<AISubscriptionPlan[]>([]);
   const [currentSubscription, setCurrentSubscription] = useState<UserAISubscription | null>(null);
   const [remainingCalls, setRemainingCalls] = useState<number>(0);
+  const [activity, setActivity] = useState({ reps: 0, workouts: 0 });
+  const connectedDevice = BluetoothManager.getInstance().getConnectedDevice();
 
-  console.log('📱 Profile screen rendered');
-
-  useEffect(() => {
+  // Rechargé à chaque affichage : les modifications faites dans « Modifier le profil »
+  // apparaissent désormais immédiatement au retour sur cet écran.
+  useFocusEffect(
+    useCallback(() => {
     const loadUserProfile = async () => {
       try {
         setLoading(true);
@@ -59,9 +66,14 @@ export default function ProfileScreen() {
               weight: profile.weight || 0,
               height: profile.height || 0,
               level: profile.fitness_level || '',
-              goal: profile.goals?.[0] || ''
+              goal: profile.goals?.[0] || '',
+              createdAt: profile.created_at
             });
           }
+
+          // Chiffres réels issus de l'historique (remplacent les valeurs codées en dur « 12 540 » et « 8 »).
+          const summary = summarizeHistory(await getWorkoutHistory());
+          setActivity({ reps: summary.reps, workouts: summary.workouts });
         }
       } catch (error) {
         console.error('Erreur lors du chargement du profil:', error);
@@ -71,7 +83,8 @@ export default function ProfileScreen() {
     };
 
     loadUserProfile();
-  }, []);
+    }, [])
+  );
   
   // Charger les trophées de l'utilisateur
   const loadTrophies = useCallback(async () => {
@@ -124,6 +137,18 @@ export default function ProfileScreen() {
   };
 
   const handleSelectPlan = async (planName: string) => {
+    const plan = availablePlans.find(p => p.name === planName);
+
+    // Aucun paiement n'est encore intégré (ni App Store / Google Play, ni Stripe) :
+    // l'ancien code activait Pro ou Premium gratuitement, sans transaction.
+    if (plan && plan.price_monthly > 0) {
+      Alert.alert(
+        `${plan.display_name} — bientôt disponible`,
+        'Le paiement des abonnements sera disponible prochainement. Vous conservez en attendant l\'accès gratuit.'
+      );
+      return;
+    }
+
     Alert.alert(
       'Changer d\'abonnement',
       `Voulez-vous passer à l'abonnement ${planName} ?`,
@@ -147,11 +172,19 @@ export default function ProfileScreen() {
   };
   
   // Données par défaut si aucun profil n'est trouvé
+  const displayName = userProfile?.name || 'Athlète';
   const defaultUserInfo = {
-    name: userProfile?.name || 'Utilisateur',
-    email: userProfile?.email || 'utilisateur@example.com',
-    joinDate: 'Membre depuis octobre 2025',
-    avatar: 'https://images.unsplash.com/photo-1568602471122-7832951cc4c5?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1740&q=80'
+    name: displayName,
+    email: userProfile?.email || '',
+    joinDate: userProfile?.createdAt
+      ? `Membre depuis ${new Date(userProfile.createdAt).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}`
+      : '',
+    initials: displayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map(part => part[0]?.toUpperCase())
+      .join('') || 'A',
   };
   
   // Obtenir le libellé du niveau
@@ -214,7 +247,7 @@ export default function ProfileScreen() {
               console.log('🔴 signOut réussi, navigation...');
               setTimeout(() => {
                 router.dismissAll();
-                router.replace('/auth/index');
+                router.replace('/auth');
                 console.log('🔴 Navigation effectuée');
               }, 300);
             } catch (error) {
@@ -367,10 +400,10 @@ export default function ProfileScreen() {
       >
         <Animated.View entering={FadeInDown.delay(100).springify()}>
           <View style={styles.profileCard}>
-            <Image 
-              source={{ uri: defaultUserInfo.avatar }} 
-              style={styles.avatar}
-            />
+            {/* Initiales à la place d'une photo de banque d'images présentée comme celle de l'utilisateur. */}
+            <View style={[styles.avatar, { backgroundColor: '#648564', alignItems: 'center', justifyContent: 'center' }]}>
+              <Text style={{ color: '#fff', fontSize: 36, fontFamily: 'Ibrand' }}>{defaultUserInfo.initials}</Text>
+            </View>
             <Text style={styles.userName}>{defaultUserInfo.name}</Text>
             <Text style={styles.userEmail}>{defaultUserInfo.email}</Text>
             <Text style={styles.joinDate}>{defaultUserInfo.joinDate}</Text>
@@ -403,12 +436,12 @@ export default function ProfileScreen() {
               
               <View style={styles.profileInfoItem}>
                 <Text style={styles.profileInfoLabel}>Niveau</Text>
-                <Text style={styles.profileInfoValue}>{getLevelLabel(userProfile.level)}</Text>
+                <Text style={styles.profileInfoValue}>{getLevelLabel(userProfile.level ?? '')}</Text>
               </View>
               
               <View style={styles.profileInfoItem}>
                 <Text style={styles.profileInfoLabel}>Objectif</Text>
-                <Text style={styles.profileInfoValue}>{getGoalLabel(userProfile.goal)}</Text>
+                <Text style={styles.profileInfoValue}>{getGoalLabel(userProfile.goal ?? '')}</Text>
               </View>
             </View>
           </Animated.View>
@@ -422,13 +455,13 @@ export default function ProfileScreen() {
             </View>
             <View style={styles.statDivider} />
             <View style={styles.statCard}>
-              <Text style={styles.statValue}>12 540</Text>
+              <Text style={styles.statValue}>{activity.reps.toLocaleString('fr-FR')}</Text>
               <Text style={styles.statLabel}>Répétitions</Text>
             </View>
             <View style={styles.statDivider} />
             <View style={styles.statCard}>
-              <Text style={styles.statValue}>8</Text>
-              <Text style={styles.statLabel}>Réussites</Text>
+              <Text style={styles.statValue}>{activity.workouts}</Text>
+              <Text style={styles.statLabel}>Séances</Text>
             </View>
           </View>
         </Animated.View>
@@ -591,15 +624,17 @@ export default function ProfileScreen() {
             
             <View style={styles.deviceCard}>
               <View style={styles.deviceInfo}>
-                <Text style={styles.deviceName}>Appareil MyRep</Text>
-                <Text style={styles.deviceStatus}>Connecté</Text>
+                <Text style={styles.deviceName}>{connectedDevice?.name ?? 'Boîtier MyRep'}</Text>
+                <Text style={styles.deviceStatus}>
+                  {connectedDevice ? 'Connecté (simulation)' : 'Aucun boîtier connecté'}
+                </Text>
               </View>
-              <TouchableOpacity style={styles.deviceButton}>
+              <TouchableOpacity style={styles.deviceButton} onPress={() => router.push('/workout/connect-device')}>
                 <Text style={styles.deviceButtonText}>Gérer</Text>
               </TouchableOpacity>
             </View>
             
-            <TouchableOpacity style={styles.addDeviceButton}>
+            <TouchableOpacity style={styles.addDeviceButton} onPress={() => router.push('/workout/connect-device')}>
               <Text style={styles.addDeviceText}>+ Ajouter un nouvel appareil</Text>
             </TouchableOpacity>
           </View>

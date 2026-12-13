@@ -3,6 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingVi
 import { router } from 'expo-router';
 import { Mail, Lock, User, ArrowLeft, ArrowRight } from 'lucide-react-native';
 import { getSession } from '../../components/SupabaseAuthService';
+import { setRegistrationDraft } from '../../components/RegistrationDraft';
 
 export default function Register() {
   const [name, setName] = useState('');
@@ -50,10 +51,8 @@ export default function Register() {
     }
     
     // Stocker les informations de base et passer à l'étape suivante
-    router.push({
-      pathname: '/auth/register-step2',
-      params: { name, email, password }
-    });
+    setRegistrationDraft({ name: name.trim(), email: email.trim().toLowerCase(), password });
+    router.push('/auth/register-step2');
   };
 
   // Pour faciliter les tests, ajoutons un bouton de remplissage rapide
@@ -149,12 +148,15 @@ export default function Register() {
             )}
           </TouchableOpacity>
 
-          <TouchableOpacity 
-            style={styles.testFillButton} 
-            onPress={handleQuickFill}
-          >
-            <Text style={styles.testFillText}>Remplir avec des données de test</Text>
-          </TouchableOpacity>
+          {/* Outil de développement uniquement : jamais visible dans une version publiée. */}
+          {__DEV__ && (
+            <TouchableOpacity
+              style={styles.testFillButton}
+              onPress={handleQuickFill}
+            >
+              <Text style={styles.testFillText}>Remplir avec des données de test</Text>
+            </TouchableOpacity>
+          )}
 
           <Text style={styles.termsText}>
             En vous inscrivant, vous acceptez nos Conditions d'utilisation et notre Politique de confidentialité

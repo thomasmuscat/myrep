@@ -82,93 +82,60 @@ export interface UserProfileLegacy {
   updatedAt?: Date;
 }
 
+/**
+ * Profil de l'utilisateur connecté.
+ * Source de vérité : table `profiles` (créée à l'inscription). L'ancienne version lisait
+ * et écrivait une table `users` absente du schéma : les modifications du profil étaient
+ * perdues et l'écran Profil continuait d'afficher les anciennes valeurs.
+ */
 export const getCurrentUserProfile = async (): Promise<UserProfileLegacy | null> => {
-  try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+  const { data: { session } } = await supabase.auth.getSession();
+  const user = session?.user;
+  if (!user) return null;
 
-    if (userError || !user) {
-      console.warn('No user is signed in');
-      return null;
-    }
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', user.id)
+    .maybeSingle();
 
-    const { data, error } = await supabase
-      .from('users')
-      .select('*')
-      .eq('id', user.id)
-      .maybeSingle();
+  if (error) throw error;
 
-    if (error) {
-      console.error('Error fetching user profile:', error);
-      throw error;
-    }
-
-    if (!data) {
-      const defaultProfile: UserProfileLegacy = {
-        uid: user.id,
-        name: user.email?.split('@')[0] || 'User',
-        email: user.email || '',
-        createdAt: new Date(),
-        updatedAt: new Date()
-      };
-
-      await supabase.from('users').insert([{
-        id: user.id,
-        name: defaultProfile.name,
-        email: defaultProfile.email,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      }]);
-
-      return defaultProfile;
-    }
-
+  if (!data) {
     return {
-      uid: data.id,
-      name: data.name,
-      email: data.email,
-      age: data.age || undefined,
-      weight: data.weight ? Number(data.weight) : undefined,
-      height: data.height ? Number(data.height) : undefined,
-      level: data.level || undefined,
-      goal: data.goal || undefined,
-      createdAt: data.created_at ? new Date(data.created_at) : undefined,
-      updatedAt: data.updated_at ? new Date(data.updated_at) : undefined
+      uid: user.id,
+      name: (user.user_metadata?.full_name as string | undefined) ?? user.email?.split('@')[0] ?? '',
+      email: user.email ?? '',
     };
-  } catch (error) {
-    console.error('Error getting current user profile:', error);
-    throw error;
   }
+
+  return {
+    uid: data.id,
+    name: data.full_name ?? '',
+    email: data.email,
+    age: data.age ?? undefined,
+    weight: data.weight != null ? Number(data.weight) : undefined,
+    height: data.height != null ? Number(data.height) : undefined,
+    level: data.fitness_level ?? undefined,
+    goal: data.goals?.[0] ?? undefined,
+    createdAt: data.created_at ? new Date(data.created_at) : undefined,
+    updatedAt: data.updated_at ? new Date(data.updated_at) : undefined,
+  };
 };
 
 export const updateCurrentUserProfile = async (profileData: UserProfileLegacy): Promise<void> => {
-  try {
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+  const { data: { session } } = await supabase.auth.getSession();
+  const user = session?.user;
+  if (!user) throw new Error('Aucun utilisateur connecté');
 
-    if (userError || !user) {
-      throw new Error('No user is signed in');
-    }
+  const updates: ProfileInsert = { id: user.id, email: user.email ?? '' };
+  if (profileData.name !== undefined) updates.full_name = profileData.name;
+  if (profileData.age !== undefined) updates.age = profileData.age;
+  if (profileData.weight !== undefined) updates.weight = profileData.weight;
+  if (profileData.height !== undefined) updates.height = profileData.height;
+  if (profileData.level !== undefined) updates.fitness_level = profileData.level;
+  if (profileData.goal !== undefined) updates.goals = [profileData.goal];
 
-    const updates: any = {
-      updated_at: new Date().toISOString()
-    };
-
-    if (profileData.name !== undefined) updates.name = profileData.name;
-    if (profileData.age !== undefined) updates.age = profileData.age;
-    if (profileData.weight !== undefined) updates.weight = profileData.weight;
-    if (profileData.height !== undefined) updates.height = profileData.height;
-    if (profileData.level !== undefined) updates.level = profileData.level;
-    if (profileData.goal !== undefined) updates.goal = profileData.goal;
-
-    const { error } = await supabase
-      .from('users')
-      .update(updates)
-      .eq('id', user.id);
-
-    if (error) {
-      throw new Error(`Error updating profile: ${error.message}`);
-    }
-  } catch (error) {
-    console.error('Error updating user profile:', error);
-    throw error;
-  }
+  const { error } = await supabase.from('profiles').upsert(updates, { onConflict: 'id' });
+  if (error) throw new Error(`Erreur lors de la mise à jour du profil : ${error.message}`);
 };

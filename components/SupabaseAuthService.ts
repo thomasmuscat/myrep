@@ -7,10 +7,17 @@ export interface AuthState {
   loading: boolean;
 }
 
-export const signUp = async (email: string, password: string) => {
+/**
+ * Crée le compte. Les informations de profil sont transmises en métadonnées :
+ * le trigger SQL `handle_new_user` crée la ligne `profiles` côté serveur, ce qui
+ * fonctionne même lorsque la confirmation d'e-mail est activée (pas de session).
+ * Renvoie `{ user, session }` (session = null si l'e-mail doit être confirmé).
+ */
+export const signUp = async (email: string, password: string, metadata?: Record<string, unknown>) => {
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
+    options: metadata ? { data: metadata } : undefined,
   });
 
   if (error) throw error;

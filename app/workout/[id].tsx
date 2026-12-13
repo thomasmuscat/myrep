@@ -5,7 +5,8 @@ import { useLocalSearchParams, router } from 'expo-router';
 import { ArrowLeft, Play, Pause, SkipForward, ChevronRight, Clock, Dumbbell, X, CreditCard as Edit, Check, Zap, ArrowRight, Plus, TrendingDown, Repeat, Sparkles } from 'lucide-react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing, interpolateColor, withSpring } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
-import { getWorkoutById, Workout, Exercise, recordWorkoutCompletion } from '../../components/WorkoutStorage';
+import * as Haptics from 'expo-haptics';
+import { getWorkoutById, Workout, Exercise, recordWorkoutCompletion, CompletedExerciseInput } from '../../components/WorkoutStorage';
 import { TechniqueType, getTechniqueByType } from '../../components/TrainingTechniques';
 import {
   getExerciseWithTechnique,
@@ -24,10 +25,7 @@ function RepCounter({
   onNextSet,
   isManualMode,
   techniqueType,
-  velocity = 0,
-  power = 0,
-  quality = 0,
-  fatigue = 0
+  liveMetrics = null
 }: {
   currentReps: number,
   totalReps: number,
@@ -36,11 +34,13 @@ function RepCounter({
   onNextSet: () => void,
   isManualMode: boolean,
   techniqueType?: TechniqueType,
-  velocity?: number,
-  power?: number,
-  quality?: number,
-  fatigue?: number
+  /**
+   * Mesures issues du capteur MyRep. `null` tant qu'aucun capteur réel n'est connecté :
+   * on n'affiche alors AUCUNE vitesse/puissance/qualité plutôt que des valeurs inventées.
+   */
+  liveMetrics?: { velocity: number; power: number; quality: number; fatigue: number } | null
 }) {
+  const quality = liveMetrics?.quality ?? 0;
   const progress = useSharedValue(0);
   const circleProgress = useSharedValue(0);
   const [feedback, setFeedback] = useState('');
@@ -65,6 +65,7 @@ function RepCounter({
 
   const getFeedbackMessage = () => {
     if (currentReps === totalReps) return 'Série terminée';
+    if (!liveMetrics) return '';
     if (quality >= 70) return 'Bonne rep';
     if (quality >= 50) return 'Continue comme ça';
     if (quality < 50 && quality > 0) return 'Repos plus long. Baisse le poids.';
@@ -108,15 +109,6 @@ function RepCounter({
     };
   });
 
-  const circleAnimatedStyle = useAnimatedStyle(() => {
-    const circumference = 2 * Math.PI * 85;
-    const strokeDashoffset = circumference - (circleProgress.value * circumference);
-
-    return {
-      strokeDashoffset,
-    };
-  });
-
   const technique = techniqueType ? getTechniqueByType(techniqueType) : null;
 
   return (
@@ -136,16 +128,17 @@ function RepCounter({
         </View>
       </View>
 
+      {liveMetrics && (<>
       <View style={styles.statsGrid}>
         <View style={styles.statBox}>
           <Text style={styles.statLabel}>VITESSE</Text>
-          <Text style={styles.statValue}>{velocity.toFixed(2)}</Text>
+          <Text style={styles.statValue}>{liveMetrics.velocity.toFixed(2)}</Text>
           <Text style={styles.statUnit}>m/s</Text>
         </View>
 
         <View style={styles.statBox}>
           <Text style={styles.statLabel}>PUISSANCE</Text>
-          <Text style={styles.statValue}>{power}</Text>
+          <Text style={styles.statValue}>{liveMetrics.power}</Text>
           <Text style={styles.statUnit}>W</Text>
         </View>
 
@@ -159,14 +152,15 @@ function RepCounter({
       <View style={styles.fatigueSection}>
         <View style={styles.fatigueHeader}>
           <Text style={styles.fatigueLabel}>FATIGUE</Text>
-          <Text style={styles.fatiguePercentage}>{fatigue}%</Text>
+          <Text style={styles.fatiguePercentage}>{liveMetrics.fatigue}%</Text>
         </View>
         <View style={styles.fatigueBarContainer}>
-          <View style={[styles.fatigueBar, { width: `${fatigue}%` }]} />
+          <View style={[styles.fatigueBar, { width: `${liveMetrics.fatigue}%` }]} />
         </View>
       </View>
+      </>)}
 
-      {feedback && (
+      {!!feedback && (
         <View style={styles.feedbackContainer}>
           <Text style={styles.feedbackText}>{feedback}</Text>
         </View>
@@ -205,7 +199,8 @@ function RestTimer({
   aiFeedback?: {
     correction: string | null,
     adjustment: string | null,
-    instruction: string
+    instruction: string,
+    nextWeightKg?: number | null
   }
 }) {
   const [timeLeft, setTimeLeft] = useState(duration);
@@ -300,6 +295,17 @@ function RestTimer({
               <Text style={styles.aiFeedbackText}>{aiFeedback.adjustment}</Text>
             </View>
           )}
+
+          {/* La charge suggérée n'est plus appliquée automatiquement : l'utilisateur garde la main. */}
+          {aiFeedback.nextWeightKg != null && aiFeedback.nextWeightKg !== currentExercise.weight && (
+            <TouchableOpacity
+              style={styles.weightDisplay}
+              onPress={() => onWeightChange(aiFeedback.nextWeightKg as number)}
+              accessibilityRole="button"
+            >
+              <Text style={styles.weightValue}>Appliquer {aiFeedback.nextWeightKg} kg</Text>
+            </TouchableOpacity>
+          )}
         </View>
       )}
 
@@ -311,7 +317,7 @@ function RestTimer({
           onPress={() => setShowWeightModal(true)}
         >
           <Text style={styles.weightValue}>{currentExercise.weight} kg</Text>
-          <Edit size={16} color="#648564" style={styles.editIcon} />
+          <Edit size={16} color="#648564" />
         </TouchableOpacity>
       </View>
 
@@ -407,36 +413,12 @@ export default function WorkoutScreen() {
   const [initialWeight, setInitialWeight] = useState(0);
   const [currentSubExerciseIndex, setCurrentSubExerciseIndex] = useState(0);
 
-  const [velocity, setVelocity] = useState(0.45);
-  const [power, setPower] = useState(220);
-  const [quality, setQuality] = useState(85);
-  const [fatigue, setFatigue] = useState(0);
   const [currentFeedback, setCurrentFeedback] = useState<SeriesFeedback | null>(null);
+  /** Séries réellement effectuées, dans l'ordre de réalisation des exercices. */
+  const [performed, setPerformed] = useState<CompletedExerciseInput[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
 
   const timerRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Mettre à jour vitesse et puissance en fonction de la progression
-  useEffect(() => {
-    if (!isResting && currentExercise) {
-      // Calculer la fatigue accumulée (basée sur les répétitions effectuées)
-      const totalRepsTarget = currentExercise.reps * currentExercise.sets;
-      const totalRepsCompleted = (currentSetIndex * currentExercise.reps) + currentReps;
-      const fatiguePercent = Math.min(100, (totalRepsCompleted / totalRepsTarget) * 100);
-
-      // Vitesse diminue avec la fatigue (de 0.65 m/s à 0.30 m/s)
-      const baseVelocity = 0.65 - (fatiguePercent / 100) * 0.35;
-      const velocityVariation = (Math.random() - 0.5) * 0.08; // ±0.04 m/s
-      const newVelocity = Math.max(0.25, Math.min(0.75, baseVelocity + velocityVariation));
-
-      // Puissance diminue avec la fatigue (de 350W à 180W)
-      const basePower = 350 - (fatiguePercent / 100) * 170;
-      const powerVariation = (Math.random() - 0.5) * 40; // ±20W
-      const newPower = Math.max(150, Math.min(400, Math.round(basePower + powerVariation)));
-
-      setVelocity(newVelocity);
-      setPower(newPower);
-    }
-  }, [currentReps, currentSetIndex, isResting, currentExercise]);
 
   useEffect(() => {
     const loadWorkout = async () => {
@@ -457,7 +439,7 @@ export default function WorkoutScreen() {
           }
 
           if (currentExercise) {
-            setInitialWeight(currentExercise.weight);
+            setInitialWeight(currentExercise.weight ?? 0);
           }
         } else {
           Alert.alert('Erreur', 'Séance introuvable');
@@ -507,43 +489,41 @@ export default function WorkoutScreen() {
     }
   }, [currentExerciseIndex, currentExercise]);
 
-  const simulateRepDetection = () => {
+  /** Enregistre une série effectuée (uniquement si au moins une répétition a été comptée). */
+  const recordSet = (exerciseName: string, setNumber: number, reps: number, weight: number) => {
+    if (reps <= 0) return;
+    const set = { setNumber, reps, weight: weight ?? 0, completedAt: new Date().toISOString() };
+    setPerformed(prev => {
+      const index = prev.findIndex(e => e.name === exerciseName);
+      if (index === -1) return [...prev, { name: exerciseName, sets: [set] }];
+      const next = [...prev];
+      next[index] = { ...next[index], sets: [...next[index].sets, set] };
+      return next;
+    });
+  };
+
+  /**
+   * Comptage manuel d'une répétition.
+   * Tant que le boîtier MyRep n'est pas réellement connecté (BluetoothManager est
+   * aujourd'hui une simulation), aucune mesure biomécanique n'est générée ici.
+   */
+  const countRep = () => {
     if (isPaused || isResting || !currentExercise) return;
 
     const now = Date.now();
-
     if (lastRepTime !== null && currentReps > 0) {
       const timeDiff = now - lastRepTime;
-
-      if (timeDiff < 1000) {
-        setRepSpeed('fast');
-      } else if (timeDiff > 2000) {
-        setRepSpeed('slow');
-      } else {
-        setRepSpeed('normal');
-      }
+      setRepSpeed(timeDiff < 1000 ? 'fast' : timeDiff > 2000 ? 'slow' : 'normal');
     }
-
     setLastRepTime(now);
+
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 
     if (currentExercise.reps === 0) {
       setCurrentReps(prev => prev + 1);
     } else {
       setCurrentReps(prev => Math.min(prev + 1, currentExercise.reps));
     }
-
-    const newVelocity = 0.3 + Math.random() * 0.3;
-    setVelocity(newVelocity);
-
-    const newPower = Math.floor(150 + Math.random() * 150);
-    setPower(newPower);
-
-    const progressRatio = currentExercise.reps > 0 ? (currentReps + 1) / currentExercise.reps : 0.5;
-    const newQuality = Math.max(30, Math.floor(100 - (progressRatio * 50) + (Math.random() * 20 - 10)));
-    setQuality(newQuality);
-
-    const newFatigue = Math.min(100, Math.floor(progressRatio * 100 + (Math.random() * 10)));
-    setFatigue(newFatigue);
   };
 
   const applyTechniqueWeightAdjustment = () => {
@@ -578,29 +558,19 @@ export default function WorkoutScreen() {
   const moveToNextSet = async () => {
     if (!workout || !currentExercise || !baseExercise) return;
 
+    recordSet(currentExercise.name, currentSetIndex + 1, currentReps, currentExercise.weight);
+
+    // Seules des données réellement mesurées sont transmises à l'IA :
+    // plus de vitesse, puissance ou « triche » inventées.
     const seriesPerformance = {
       exercise_name: currentExercise.name,
-      weight_kg: currentExercise.weight,
+      weight_kg: currentExercise.weight ?? 0,
       reps: currentReps,
       set_number: currentSetIndex + 1,
-      velocity,
-      power,
-      quality,
-      fatigue_index: fatigue,
-      rep_speed_avg: velocity,
-      bounce_flag: quality < 50,
-      sway_flag: quality < 60,
-      cheat_flag: quality < 40,
     };
 
     openAICoachingService.getSeriesFeedback(seriesPerformance)
-      .then(feedback => {
-        setCurrentFeedback(feedback);
-
-        if (feedback.next_weight_kg && baseExercise) {
-          updateExerciseWeight(feedback.next_weight_kg);
-        }
-      })
+      .then(feedback => setCurrentFeedback(feedback))
       .catch(error => {
         console.error('Error getting AI feedback:', error);
       });
@@ -709,6 +679,7 @@ export default function WorkoutScreen() {
   const manualMoveToNextSet = () => {
     if (!workout || !currentExercise) return;
 
+    recordSet(currentExercise.name, currentSetIndex + 1, currentReps, currentExercise.weight);
     setCurrentReps(0);
     setLastRepTime(null);
     setRepSpeed('normal');
@@ -720,6 +691,10 @@ export default function WorkoutScreen() {
 
   const manualMoveToNextExercise = () => {
     if (!workout) return;
+
+    if (currentExercise) {
+      recordSet(currentExercise.name, currentSetIndex + 1, currentReps, currentExercise.weight);
+    }
 
     if (currentExerciseIndex < workout.exercises.length - 1) {
       setCurrentExerciseIndex(prev => prev + 1);
@@ -746,6 +721,10 @@ export default function WorkoutScreen() {
 
   const skipToNextExercise = () => {
     if (!workout) return;
+
+    if (currentExercise && !isResting) {
+      recordSet(currentExercise.name, currentSetIndex + 1, currentReps, currentExercise.weight);
+    }
 
     if (currentExerciseIndex < workout.exercises.length - 1) {
       setCurrentExerciseIndex(prev => prev + 1);
@@ -810,60 +789,73 @@ export default function WorkoutScreen() {
     }
   };
 
-  const finishWorkout = async () => {
-    if (workout) {
-      try {
-        await recordWorkoutCompletion(workout, Math.max(1, Math.round(elapsedTime / 60)));
-
-        const exercises = workout.exercises.map(ex => ({
-          name: ex.name,
-          sets: ex.sets,
-          reps: ex.reps,
-          weight: ex.weight,
-        }));
-
-        await openAICoachingService.saveWorkoutHistory(
-          workout.name,
-          exercises,
-          Math.max(1, Math.round(elapsedTime / 60))
-        );
-
-        setTimeout(() => {
-          if (router.canGoBack()) {
-            router.back();
-          } else {
-            router.replace('/(tabs)/');
-          }
-        }, 100);
-      } catch (error) {
-        console.error('Erreur lors de l\'enregistrement de la séance dans l\'historique:', error);
-
-        setTimeout(() => {
-          if (router.canGoBack()) {
-            router.back();
-          } else {
-            router.replace('/(tabs)/');
-          }
-        }, 100);
+  const leaveSession = () => {
+    setTimeout(() => {
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/(tabs)');
       }
+    }, 100);
+  };
+
+  /** Enregistre UNE entrée d'historique avec les séries réellement effectuées. */
+  const saveSession = async (): Promise<boolean> => {
+    if (!workout) return false;
+    if (performed.length === 0) return true;
+
+    try {
+      setIsSaving(true);
+      await recordWorkoutCompletion(
+        workout.name,
+        Math.max(1, Math.round(elapsedTime / 60)),
+        performed
+      );
+      return true;
+    } catch (error) {
+      console.error('Erreur lors de l\'enregistrement de la séance dans l\'historique:', error);
+      return false;
+    } finally {
+      setIsSaving(false);
     }
   };
 
+  const finishWorkout = async () => {
+    const saved = await saveSession();
+    if (!saved) {
+      Alert.alert(
+        'Enregistrement impossible',
+        'La séance n\'a pas pu être enregistrée. Vérifiez votre connexion et réessayez.',
+        [
+          { text: 'Réessayer', onPress: finishWorkout },
+          { text: 'Quitter sans enregistrer', style: 'destructive', onPress: leaveSession },
+        ]
+      );
+      return;
+    }
+    leaveSession();
+  };
+
   const quitWorkout = () => {
+    if (performed.length === 0) {
+      Alert.alert(
+        'Quitter la séance',
+        'Aucune série n\'a encore été enregistrée. Quitter la séance ?',
+        [
+          { text: 'Annuler', style: 'cancel' },
+          { text: 'Quitter', style: 'destructive', onPress: leaveSession },
+        ]
+      );
+      return;
+    }
+
     Alert.alert(
       'Quitter la séance',
-      'Êtes-vous sûr de vouloir quitter cette séance ? Votre progression ne sera pas enregistrée.',
+      'Voulez-vous enregistrer les séries déjà effectuées ?',
       [
         { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Quitter',
-          style: 'destructive',
-          onPress: () => {
-            setTimeout(() => {
-              router.back();
-            }, 100);
-          }
-        }
+        { text: 'Enregistrer et quitter', onPress: finishWorkout },
+        { text: 'Quitter sans enregistrer', style: 'destructive', onPress: leaveSession },
       ]
     );
   };
@@ -928,32 +920,37 @@ export default function WorkoutScreen() {
             <Text style={styles.completedSubtitle}>Félicitations pour votre effort</Text>
 
             <View style={styles.statsContainer}>
-              <View style={styles.statItem}>
+              <View style={styles.summaryItem}>
                 <Clock size={24} color="#fff" />
-                <Text style={styles.statValue}>{formatElapsedTime(elapsedTime)}</Text>
-                <Text style={styles.statLabel}>Durée</Text>
+                <Text style={styles.summaryValue}>{formatElapsedTime(elapsedTime)}</Text>
+                <Text style={styles.summaryLabel}>Durée</Text>
               </View>
 
-              <View style={styles.statItem}>
+              <View style={styles.summaryItem}>
                 <Dumbbell size={24} color="#fff" />
-                <Text style={styles.statValue}>{workout?.exercises.length}</Text>
-                <Text style={styles.statLabel}>Exercices</Text>
+                <Text style={styles.summaryValue}>
+                  {performed.reduce((total, ex) => total + ex.sets.length, 0)}
+                </Text>
+                <Text style={styles.summaryLabel}>Séries</Text>
               </View>
 
-              <View style={styles.statItem}>
+              <View style={styles.summaryItem}>
                 <ChevronRight size={24} color="#fff" />
-                <Text style={styles.statValue}>
-                  {workout?.exercises.reduce((total, ex) => total + (ex.sets * ex.reps), 0)}
+                <Text style={styles.summaryValue}>
+                  {performed.reduce((total, ex) => total + ex.sets.reduce((sum, set) => sum + set.reps, 0), 0)}
                 </Text>
-                <Text style={styles.statLabel}>Répétitions</Text>
+                <Text style={styles.summaryLabel}>Répétitions</Text>
               </View>
             </View>
 
             <TouchableOpacity
               style={styles.finishButton}
               onPress={finishWorkout}
+              disabled={isSaving}
             >
-              <Text style={styles.finishButtonText}>Terminer</Text>
+              {isSaving
+                ? <ActivityIndicator color="#648564" />
+                : <Text style={styles.finishButtonText}>Terminer</Text>}
             </TouchableOpacity>
           </View>
         </View>
@@ -991,7 +988,8 @@ export default function WorkoutScreen() {
             aiFeedback={currentFeedback ? {
               correction: currentFeedback.correction,
               adjustment: currentFeedback.adjustment,
-              instruction: currentFeedback.instruction
+              instruction: currentFeedback.instruction,
+              nextWeightKg: currentFeedback.next_weight_kg
             } : undefined}
             onExtraSet={() => {
               setIsResting(false);
@@ -1024,7 +1022,7 @@ export default function WorkoutScreen() {
                 <TouchableOpacity
                   style={styles.weightDisplay}
                   onPress={() => {
-                    setWeightInput(currentExercise?.weight.toString() || '0');
+                    setWeightInput(String(currentExercise?.weight ?? 0));
                     setShowWeightModal(true);
                   }}
                 >
@@ -1052,18 +1050,17 @@ export default function WorkoutScreen() {
               onNextSet={manualMoveToNextSet}
               isManualMode={isManualMode}
               techniqueType={currentTechnique}
-              velocity={velocity}
-              power={power}
-              quality={quality}
-              fatigue={fatigue}
+              liveMetrics={null}
             />
 
             <View style={styles.actionArea}>
               <TouchableOpacity
                 style={styles.repButton}
-                onPress={simulateRepDetection}
+                onPress={countRep}
+                accessibilityRole="button"
+                accessibilityLabel="Compter une répétition"
               >
-                <Text style={styles.repButtonText}>Enregistrer une répétition</Text>
+                <Text style={styles.repButtonText}>+1 répétition</Text>
               </TouchableOpacity>
 
               {isManualMode && (
@@ -1623,16 +1620,16 @@ const styles = StyleSheet.create({
     width: '100%',
     marginBottom: 40,
   },
-  statItem: {
+  summaryItem: {
     alignItems: 'center',
   },
-  statValue: {
+  summaryValue: {
     fontSize: 24,
     fontWeight: 'bold',
     color: '#fff',
     marginVertical: 10,
   },
-  statLabel: {
+  summaryLabel: {
     fontSize: 14,
     color: 'rgba(255, 255, 255, 0.8)',
   },

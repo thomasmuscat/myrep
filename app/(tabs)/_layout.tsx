@@ -1,23 +1,29 @@
-import { Tabs } from 'expo-router';
+import { Redirect, Tabs } from 'expo-router';
 import { Chrome as Home, Dumbbell, History, User, Zap } from 'lucide-react-native';
 import { View, StyleSheet, Platform, Text } from 'react-native';
 import { useMemo } from 'react';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
+import { useSession } from '@/hooks/useSession';
 
 export default function TabLayout() {
+  const { session, loading } = useSession();
   const tabBarStyle = useMemo(() => ({
     backgroundColor: 'transparent',
     borderTopWidth: 0,
     height: Platform.OS === 'ios' ? 65 : 60,
     paddingBottom: Platform.OS === 'ios' ? 15 : 8,
     paddingTop: 6,
-    position: 'absolute',
+    position: 'absolute' as const,
     bottom: Platform.OS === 'ios' ? 20 : 15,
-    left: '5%',
-    right: '5%',
+    left: '5%' as const,
+    right: '5%' as const,
     borderRadius: 30,
     elevation: 0,
   }), []);
+
+  // Garde d'authentification : toutes les données de l'application sont liées au compte.
+  if (loading) return null;
+  if (!session) return <Redirect href="/auth" />;
 
   return (
     <Tabs
@@ -44,7 +50,6 @@ export default function TabLayout() {
           </View>
         ),
         headerShown: false,
-        animationEnabled: Platform.OS === 'ios',
         headerTitleStyle: {
           fontFamily: 'Ibrand',
           fontSize: 28,
@@ -116,18 +121,6 @@ export default function TabLayout() {
         }}
       />
 
-      <Tabs.Screen
-        name="connect"
-        options={{
-          href: null,
-        }}
-      />
-      <Tabs.Screen
-        name="create-workout"
-        options={{
-          href: null,
-        }}
-      />
     </Tabs>
   );
 }

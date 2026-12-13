@@ -1,20 +1,17 @@
+/**
+ * Accès aux séances (modèles), à leurs exercices et à l'historique des séances réalisées.
+ *
+ * Ce module est la SEULE frontière entre le schéma Supabase (snake_case) et le
+ * modèle utilisé par les écrans (camelCase). Les écrans ne doivent jamais lire
+ * directement une ligne brute de la table `exercises` : la table stocke
+ * `rest_seconds` / `weight_kg` alors que l'interface manipule `restTime` / `weight`.
+ */
 import { supabase, Database } from './SupabaseClient';
 import { TechniqueType } from './TrainingTechniques';
 
-export type Workout = Database['public']['Tables']['workouts']['Row'];
-export type WorkoutInsert = Database['public']['Tables']['workouts']['Insert'];
-export type WorkoutUpdate = Database['public']['Tables']['workouts']['Update'];
-
-export type Exercise = Database['public']['Tables']['exercises']['Row'];
-export type ExerciseInsert = Database['public']['Tables']['exercises']['Insert'];
-export type ExerciseUpdate = Database['public']['Tables']['exercises']['Update'];
-
-export type WorkoutSession = Database['public']['Tables']['workout_sessions']['Row'];
-export type WorkoutSessionInsert = Database['public']['Tables']['workout_sessions']['Insert'];
-export type WorkoutSessionUpdate = Database['public']['Tables']['workout_sessions']['Update'];
-
-export type ExerciseLog = Database['public']['Tables']['exercise_logs']['Row'];
-export type ExerciseLogInsert = Database['public']['Tables']['exercise_logs']['Insert'];
+type WorkoutRow = Database['public']['Tables']['workouts']['Row'];
+type ExerciseRow = Database['public']['Tables']['exercises']['Row'];
+type ExerciseInsertRow = Database['public']['Tables']['exercises']['Insert'];
 
 export interface TechniqueParameters {
   drops?: number;
@@ -26,327 +23,401 @@ export interface TechniqueParameters {
   targetTime?: number;
 }
 
+/** Exercice tel que manipulé par l'application. */
+export interface Exercise {
+  id: string;
+  name: string;
+  sets: number;
+  /** 0 = nombre de répétitions libre (mode manuel). */
+  reps: number;
+  /** Charge en kg (0 = poids du corps). */
+  weight: number;
+  /** Repos entre les séries, en secondes. */
+  restTime: number;
+  notes?: string | null;
+  imageUrl?: string;
+  techniqueType?: TechniqueType;
+  techniqueParams?: TechniqueParameters;
+  linkedExercises?: Exercise[];
+}
+
+/** Séance (modèle) avec ses exercices, prête à l'emploi pour les écrans. */
+export interface WorkoutWithExercises {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string;
+  category: string;
+  difficulty: string;
+  duration_minutes: number | null;
+  is_favorite: boolean;
+  created_at: string;
+  updated_at: string;
+  /** Repos entre deux exercices, en secondes. */
+  restTimeBetweenExercises: number;
+  exercises: Exercise[];
+}
+
+/** Alias conservé pour la compatibilité des imports existants. */
+export type Workout = WorkoutWithExercises;
+
+/** Une série réellement effectuée pendant une séance. */
+export interface PerformedSet {
+  setNumber: number;
+  reps: number;
+  weight: number;
+  completedAt: string;
+}
+
+/** Exercice tel qu'enregistré dans `workout_history.exercises` (jsonb). */
+export interface HistoryExercise {
+  name: string;
+  /** Nombre de séries réalisées. */
+  sets: number;
+  /** Répétitions moyennes par série (arrondies) — conservé pour les anciens écrans. */
+  reps: number;
+  /** Charge de la série la plus lourde. */
+  weight: number;
+  /** Détail série par série (présent pour les séances enregistrées après la refonte). */
+  performed_sets?: PerformedSet[];
+}
+
 export interface WorkoutHistory {
   id: string;
   workoutId: string;
   workoutName: string;
   date: string;
   duration: number;
-  exercises: any[];
+  totalVolume: number | null;
+  exercises: HistoryExercise[];
   category: string;
   userId?: string;
 }
 
-export interface WorkoutWithExercises extends Workout {
-  exercises: Exercise[];
-}
+// ---------------------------------------------------------------------------
+// Mapping DB <-> application
+// ---------------------------------------------------------------------------
 
-export const createWorkout = async (userId: string, workoutData: Omit<WorkoutInsert, 'user_id'>): Promise<Workout> => {
-  const { data, error } = await supabase
-    .from('workouts')
-    .insert({ ...workoutData, user_id: userId })
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
+const toNumber = (value: unknown, fallback = 0): number => {
+  const n = typeof value === 'string' ? parseFloat(value) : (value as number);
+  return Number.isFinite(n) ? n : fallback;
 };
 
-export const getWorkouts = async (userId?: string): Promise<Workout[]> => {
-  let finalUserId = userId;
+const TECHNIQUE_VALUES = new Set<string>(Object.values(TechniqueType));
 
-  if (!finalUserId) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return [];
-    finalUserId = user.id;
-  }
+const toTechnique = (value: unknown): TechniqueType | undefined =>
+  typeof value === 'string' && TECHNIQUE_VALUES.has(value) ? (value as TechniqueType) : undefined;
+
+/** Normalise un exercice lié (stocké en jsonb) vers le modèle applicatif. */
+const toLinkedExercise = (raw: any, index: number): Exercise => ({
+  id: String(raw?.id ?? `linked-${index}`),
+  name: String(raw?.name ?? 'Exercice'),
+  sets: Math.max(0, Math.round(toNumber(raw?.sets, 3))),
+  reps: Math.max(0, Math.round(toNumber(raw?.reps, 10))),
+  weight: Math.max(0, toNumber(raw?.weight ?? raw?.weight_kg, 0)),
+  restTime: Math.max(0, Math.round(toNumber(raw?.restTime ?? raw?.rest_seconds, 60))),
+  notes: raw?.notes ?? null,
+});
+
+export const mapExerciseRow = (row: ExerciseRow): Exercise => ({
+  id: row.id,
+  name: row.name,
+  sets: row.sets ?? 3,
+  reps: row.reps ?? 10,
+  weight: Math.max(0, toNumber(row.weight_kg, 0)),
+  restTime: row.rest_seconds ?? 60,
+  notes: row.notes,
+  techniqueType: toTechnique(row.technique_type),
+  techniqueParams: (row.technique_params as TechniqueParameters | null) ?? undefined,
+  linkedExercises: Array.isArray(row.linked_exercises)
+    ? row.linked_exercises.map(toLinkedExercise)
+    : undefined,
+});
+
+const mapWorkoutRow = (row: WorkoutRow, exercises: ExerciseRow[]): WorkoutWithExercises => ({
+  id: row.id,
+  user_id: row.user_id,
+  name: row.name,
+  description: row.description ?? '',
+  category: row.category ?? 'general',
+  difficulty: row.difficulty ?? 'intermediate',
+  duration_minutes: row.duration_minutes,
+  is_favorite: row.is_favorite ?? false,
+  created_at: row.created_at,
+  updated_at: row.updated_at,
+  restTimeBetweenExercises: row.rest_time_between_exercises ?? 90,
+  exercises: [...exercises]
+    .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0))
+    .map(mapExerciseRow),
+});
+
+/** Code PostgREST renvoyé quand une colonne demandée n'existe pas (migration non appliquée). */
+const isMissingColumnError = (error: { code?: string; message?: string } | null) =>
+  !!error && (error.code === 'PGRST204' || /column .* does not exist|Could not find the '.*' column/i.test(error.message ?? ''));
+
+// ---------------------------------------------------------------------------
+// Lecture
+// ---------------------------------------------------------------------------
+
+const requireUserId = async (): Promise<string | null> => {
+  const { data: { session } } = await supabase.auth.getSession();
+  return session?.user.id ?? null;
+};
+
+/** Toutes les séances de l'utilisateur, avec leurs exercices, en UNE seule requête. */
+export const getAllWorkouts = async (): Promise<WorkoutWithExercises[]> => {
+  const userId = await requireUserId();
+  if (!userId) return [];
 
   const { data, error } = await supabase
     .from('workouts')
-    .select('*')
-    .eq('user_id', finalUserId)
+    .select('*, exercises(*)')
+    .eq('user_id', userId)
     .order('created_at', { ascending: false });
 
   if (error) throw error;
-  return data || [];
+
+  return (data ?? []).map((row: any) => mapWorkoutRow(row as WorkoutRow, (row.exercises ?? []) as ExerciseRow[]));
 };
 
-export const getAllWorkouts = async (): Promise<WorkoutWithExercises[]> => {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
-
-  const workouts = await getWorkouts(user.id);
-
-  const workoutsWithExercises = await Promise.all(
-    workouts.map(async (workout) => {
-      const { data: exercises, error } = await supabase
-        .from('exercises')
-        .select('*')
-        .eq('workout_id', workout.id)
-        .order('order_index', { ascending: true });
-
-      if (error) {
-        console.error('Error loading exercises for workout:', workout.id, error);
-        return { ...workout, exercises: [] };
-      }
-
-      return { ...workout, exercises: exercises || [] };
-    })
-  );
-
-  return workoutsWithExercises;
-};
-
-export const getWorkout = async (workoutId: string): Promise<WorkoutWithExercises | null> => {
-  const { data: workout, error: workoutError } = await supabase
+export const getWorkoutById = async (workoutId: string): Promise<WorkoutWithExercises | null> => {
+  const { data, error } = await supabase
     .from('workouts')
-    .select('*')
+    .select('*, exercises(*)')
     .eq('id', workoutId)
     .maybeSingle();
 
-  if (workoutError) throw workoutError;
-  if (!workout) return null;
+  if (error) throw error;
+  if (!data) return null;
 
-  const { data: exercises, error: exercisesError } = await supabase
-    .from('exercises')
-    .select('*')
-    .eq('workout_id', workoutId)
-    .order('order_index', { ascending: true });
-
-  if (exercisesError) throw exercisesError;
-
-  return {
-    ...workout,
-    exercises: exercises || [],
-  };
+  return mapWorkoutRow(data as unknown as WorkoutRow, ((data as any).exercises ?? []) as ExerciseRow[]);
 };
 
-export const updateWorkout = async (workoutId: string, updates: WorkoutUpdate): Promise<Workout> => {
-  const { data, error } = await supabase
+// ---------------------------------------------------------------------------
+// Écriture des séances (modèles)
+// ---------------------------------------------------------------------------
+
+export interface NewWorkoutInput {
+  name: string;
+  description?: string;
+  category?: string;
+  difficulty?: string;
+  /** Durée estimée en minutes. */
+  duration?: number;
+  restTimeBetweenExercises?: number;
+  exercises: Array<Omit<Exercise, 'id'> & { id?: string }>;
+}
+
+const toExerciseInsert = (workoutId: string, ex: NewWorkoutInput['exercises'][number], index: number): ExerciseInsertRow => ({
+  workout_id: workoutId,
+  name: ex.name,
+  sets: Math.max(0, Math.round(toNumber(ex.sets, 3))),
+  reps: Math.max(0, Math.round(toNumber(ex.reps, 10))),
+  rest_seconds: Math.max(0, Math.round(toNumber(ex.restTime, 60))),
+  notes: ex.notes ?? null,
+  order_index: index,
+  weight_kg: Math.max(0, toNumber(ex.weight, 0)),
+  technique_type: ex.techniqueType ?? null,
+  technique_params: (ex.techniqueParams as Record<string, number> | undefined) ?? null,
+  linked_exercises: ex.linkedExercises?.length
+    ? ex.linkedExercises.map((l) => ({
+        id: l.id,
+        name: l.name,
+        sets: l.sets,
+        reps: l.reps,
+        weight: l.weight,
+        restTime: l.restTime,
+      }))
+    : null,
+});
+
+/** Retire les colonnes ajoutées par la migration de décembre 2026 (repli si elle n'est pas encore appliquée). */
+const stripExtendedColumns = (row: ExerciseInsertRow): ExerciseInsertRow => {
+  const { weight_kg, technique_type, technique_params, linked_exercises, ...base } = row;
+  return base;
+};
+
+/**
+ * Crée une séance et ses exercices.
+ * En cas d'échec à l'insertion des exercices, la séance est supprimée pour ne pas
+ * laisser de séance vide dans la liste de l'utilisateur.
+ */
+export const saveWorkout = async (input: NewWorkoutInput): Promise<WorkoutWithExercises> => {
+  const userId = await requireUserId();
+  if (!userId) throw new Error('Utilisateur non connecté');
+
+  const { data: workoutRow, error: workoutError } = await supabase
     .from('workouts')
-    .update(updates)
-    .eq('id', workoutId)
+    .insert({
+      user_id: userId,
+      name: input.name.trim(),
+      description: input.description?.trim() || null,
+      category: input.category || 'general',
+      difficulty: input.difficulty || 'intermediate',
+      duration_minutes: input.duration ? Math.round(input.duration) : null,
+      rest_time_between_exercises: Math.round(input.restTimeBetweenExercises ?? 90),
+    })
     .select()
     .single();
 
-  if (error) throw error;
-  return data;
+  if (workoutError) throw workoutError;
+
+  const rows = input.exercises.map((ex, i) => toExerciseInsert(workoutRow.id, ex, i));
+
+  if (rows.length > 0) {
+    let { error } = await supabase.from('exercises').insert(rows);
+
+    if (isMissingColumnError(error)) {
+      console.warn('[WorkoutStorage] Colonnes étendues absentes : appliquez la migration 20261213120000. Enregistrement sans charge ni technique.');
+      ({ error } = await supabase.from('exercises').insert(rows.map(stripExtendedColumns)));
+    }
+
+    if (error) {
+      await supabase.from('workouts').delete().eq('id', workoutRow.id);
+      throw error;
+    }
+  }
+
+  const saved = await getWorkoutById(workoutRow.id);
+  if (!saved) throw new Error('Séance introuvable après enregistrement');
+  return saved;
 };
 
 export const deleteWorkout = async (workoutId: string): Promise<void> => {
-  const { error } = await supabase
-    .from('workouts')
-    .delete()
-    .eq('id', workoutId);
-
+  const { error } = await supabase.from('workouts').delete().eq('id', workoutId);
   if (error) throw error;
 };
 
-export const toggleFavoriteWorkout = async (workoutId: string, isFavorite: boolean): Promise<void> => {
-  await updateWorkout(workoutId, { is_favorite: isFavorite });
-};
-
-export const addExerciseToWorkout = async (workoutId: string, exerciseData: Omit<ExerciseInsert, 'workout_id'>): Promise<Exercise> => {
-  const { data, error } = await supabase
-    .from('exercises')
-    .insert({ ...exerciseData, workout_id: workoutId })
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-};
-
-export const updateExercise = async (exerciseId: string, updates: ExerciseUpdate): Promise<Exercise> => {
-  const { data, error } = await supabase
-    .from('exercises')
-    .update(updates)
-    .eq('id', exerciseId)
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-};
-
-export const deleteExercise = async (exerciseId: string): Promise<void> => {
-  const { error } = await supabase
-    .from('exercises')
-    .delete()
-    .eq('id', exerciseId);
-
-  if (error) throw error;
-};
-
-export const startWorkoutSession = async (userId: string, workoutId: string): Promise<WorkoutSession> => {
-  const { data, error } = await supabase
-    .from('workout_sessions')
-    .insert({
-      user_id: userId,
-      workout_id: workoutId,
-      started_at: new Date().toISOString(),
-    })
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-};
-
-export const completeWorkoutSession = async (
-  sessionId: string,
-  durationMinutes: number,
-  caloriesBurned?: number,
-  notes?: string
-): Promise<WorkoutSession> => {
-  const { data, error } = await supabase
-    .from('workout_sessions')
-    .update({
-      completed_at: new Date().toISOString(),
-      duration_minutes: durationMinutes,
-      calories_burned: caloriesBurned,
-      notes: notes,
-    })
-    .eq('id', sessionId)
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-};
-
-export const getWorkoutSessions = async (userId: string): Promise<WorkoutSession[]> => {
-  const { data, error } = await supabase
-    .from('workout_sessions')
-    .select('*')
-    .eq('user_id', userId)
-    .order('started_at', { ascending: false });
-
-  if (error) throw error;
-  return data || [];
-};
-
-export const getRecentWorkouts = async (userId: string, limit: number = 10): Promise<WorkoutSession[]> => {
-  const { data, error } = await supabase
-    .from('workout_sessions')
-    .select('*')
-    .eq('user_id', userId)
-    .not('completed_at', 'is', null)
-    .order('completed_at', { ascending: false })
-    .limit(limit);
-
-  if (error) throw error;
-  return data || [];
-};
-
-export const logExercise = async (logData: ExerciseLogInsert): Promise<ExerciseLog> => {
-  const { data, error } = await supabase
-    .from('exercise_logs')
-    .insert(logData)
-    .select()
-    .single();
-
-  if (error) throw error;
-  return data;
-};
-
-export const getWorkoutStats = async (userId: string) => {
-  const sessions = await getWorkoutSessions(userId);
-  const completedSessions = sessions.filter(s => s.completed_at);
-
-  const totalWorkouts = completedSessions.length;
-  const totalMinutes = completedSessions.reduce((sum, s) => sum + (s.duration_minutes || 0), 0);
-  const totalCalories = completedSessions.reduce((sum, s) => sum + (s.calories_burned || 0), 0);
-
-  const thisWeek = completedSessions.filter(s => {
-    const sessionDate = new Date(s.completed_at!);
-    const weekAgo = new Date();
-    weekAgo.setDate(weekAgo.getDate() - 7);
-    return sessionDate >= weekAgo;
-  }).length;
-
-  return {
-    totalWorkouts,
-    totalMinutes,
-    totalCalories,
-    workoutsThisWeek: thisWeek,
-  };
-};
-
-export const saveWorkout = async (workout: any): Promise<any> => {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('User not authenticated');
-
-  return createWorkout(user.id, workout);
-};
-
-export const getWorkoutById = async (id: string): Promise<any> => {
-  return getWorkout(id);
-};
-
+/**
+ * « Archiver » supprime le modèle de séance. L'historique n'est pas affecté :
+ * `workout_history` conserve une copie (jsonb) des exercices réalisés.
+ */
 export const archiveWorkout = async (id: string): Promise<boolean> => {
   try {
     await deleteWorkout(id);
     return true;
-  } catch {
+  } catch (error) {
+    console.error('[WorkoutStorage] archiveWorkout', error);
     return false;
   }
 };
 
+// ---------------------------------------------------------------------------
+// Historique des séances réalisées
+// ---------------------------------------------------------------------------
+
+const mapHistoryExercise = (raw: any): HistoryExercise => {
+  const performed: PerformedSet[] | undefined = Array.isArray(raw?.performed_sets)
+    ? raw.performed_sets.map((s: any, i: number) => ({
+        setNumber: Math.round(toNumber(s?.setNumber, i + 1)),
+        reps: Math.max(0, Math.round(toNumber(s?.reps, 0))),
+        weight: Math.max(0, toNumber(s?.weight, 0)),
+        completedAt: String(s?.completedAt ?? ''),
+      }))
+    : undefined;
+
+  return {
+    name: String(raw?.name ?? 'Exercice'),
+    sets: Math.max(0, Math.round(toNumber(raw?.sets, 0))),
+    reps: Math.max(0, Math.round(toNumber(raw?.reps, 0))),
+    weight: Math.max(0, toNumber(raw?.weight, 0)),
+    performed_sets: performed,
+  };
+};
+
 export const getWorkoutHistory = async (): Promise<WorkoutHistory[]> => {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return [];
+  const userId = await requireUserId();
+  if (!userId) return [];
 
   const { data, error } = await supabase
     .from('workout_history')
     .select('*')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .order('workout_date', { ascending: false });
 
   if (error) {
-    console.error('Error fetching workout history:', error);
+    console.error('[WorkoutStorage] getWorkoutHistory', error);
     return [];
   }
 
-  return (data || []).map(item => ({
+  return (data ?? []).map((item: any) => ({
     id: item.id,
     workoutId: item.id,
     workoutName: item.workout_name,
-    date: item.workout_date || new Date().toISOString(),
+    date: item.workout_date || item.created_at,
     duration: item.duration_minutes || 0,
-    exercises: item.exercises || [],
+    totalVolume: item.total_volume != null ? toNumber(item.total_volume, 0) : null,
+    exercises: Array.isArray(item.exercises) ? item.exercises.map(mapHistoryExercise) : [],
     category: 'general',
-    userId: user.id
+    userId,
   }));
 };
 
+/**
+ * Supprime une entrée d'historique.
+ * Renvoie `false` si aucune ligne n'a été supprimée (ex. : politique RLS DELETE absente),
+ * pour ne plus afficher un faux succès à l'utilisateur.
+ */
 export const deleteHistoryEntry = async (historyId: string): Promise<boolean> => {
-  try {
-    const { error } = await supabase
-      .from('workout_history')
-      .delete()
-      .eq('id', historyId);
+  const { data, error } = await supabase
+    .from('workout_history')
+    .delete()
+    .eq('id', historyId)
+    .select('id');
 
-    if (error) throw error;
-    return true;
-  } catch {
+  if (error) {
+    console.error('[WorkoutStorage] deleteHistoryEntry', error);
     return false;
   }
+  return (data?.length ?? 0) > 0;
 };
 
-export const recordWorkoutCompletion = async (workout: any, actualDuration: number): Promise<WorkoutHistory> => {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error('User not authenticated');
+export interface CompletedExerciseInput {
+  name: string;
+  sets: PerformedSet[];
+}
+
+/**
+ * Enregistre UNE entrée d'historique à partir des séries réellement effectuées.
+ * (Auparavant deux fonctions écrivaient chacune une ligne, ce qui doublait
+ * toutes les séances dans l'historique, les statistiques et les trophées.)
+ */
+export const recordWorkoutCompletion = async (
+  workoutName: string,
+  durationMinutes: number,
+  completed: CompletedExerciseInput[]
+): Promise<WorkoutHistory> => {
+  const userId = await requireUserId();
+  if (!userId) throw new Error('Utilisateur non connecté');
+
+  const exercises: HistoryExercise[] = completed
+    .filter((ex) => ex.sets.length > 0)
+    .map((ex) => {
+      const totalReps = ex.sets.reduce((sum, s) => sum + s.reps, 0);
+      return {
+        name: ex.name,
+        sets: ex.sets.length,
+        reps: Math.round(totalReps / ex.sets.length),
+        weight: Math.max(...ex.sets.map((s) => s.weight)),
+        performed_sets: ex.sets,
+      };
+    });
+
+  const totalVolume = exercises.reduce(
+    (sum, ex) => sum + (ex.performed_sets ?? []).reduce((s, set) => s + set.reps * set.weight, 0),
+    0
+  );
 
   const { data, error } = await supabase
     .from('workout_history')
-    .insert([{
-      user_id: user.id,
-      workout_name: workout.name,
+    .insert({
+      user_id: userId,
+      workout_name: workoutName,
       workout_date: new Date().toISOString(),
-      duration_minutes: actualDuration,
-      exercises: workout.exercises,
-    }])
+      duration_minutes: durationMinutes,
+      total_volume: Math.round(totalVolume * 100) / 100,
+      exercises,
+    })
     .select()
     .single();
 
@@ -354,12 +425,13 @@ export const recordWorkoutCompletion = async (workout: any, actualDuration: numb
 
   return {
     id: data.id,
-    workoutId: workout.id,
-    workoutName: workout.name,
-    date: data.workout_date || new Date().toISOString(),
-    duration: actualDuration,
-    exercises: workout.exercises,
-    category: workout.category || 'general',
-    userId: user.id
+    workoutId: data.id,
+    workoutName,
+    date: data.workout_date,
+    duration: durationMinutes,
+    totalVolume,
+    exercises,
+    category: 'general',
+    userId,
   };
 };

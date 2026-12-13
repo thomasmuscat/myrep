@@ -222,6 +222,15 @@ export default function ConnectDeviceScreen() {
       </View>
       
       <ScrollView showsVerticalScrollIndicator={false}>
+        {/* BluetoothManager est une SIMULATION (appareils, batterie et firmware aléatoires).
+            Aucune bibliothèque BLE n'est intégrée : on l'indique clairement à l'utilisateur. */}
+        <View style={[styles.bluetoothWarning, { marginHorizontal: 20 }]}>
+          <Info size={16} color="#FF9500" />
+          <Text style={styles.warningText}>
+            Mode démonstration : la connexion au boîtier MyRep n'est pas encore disponible. Les appareils affichés sont simulés et le comptage reste manuel.
+          </Text>
+        </View>
+
         <Animated.View entering={FadeInDown.delay(100).springify()}>
           <View style={styles.bluetoothCard}>
             <View style={styles.bluetoothHeader}>

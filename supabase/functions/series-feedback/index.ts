@@ -1,5 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2.95.3";
 
+/** Affiche « non renseigné » plutôt que « null ans » / « undefinedkg » dans le prompt. */
+const fmt = (value: unknown, suffix = ""): string =>
+  value === null || value === undefined || value === "" ? "non renseigné" : `${value}${suffix}`;
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
@@ -186,9 +190,9 @@ Deno.serve(async (req: Request) => {
     // Préparer le contexte pour le feedback de série
     const feedbackContext = `
 Profil utilisateur:
-- Âge: ${requestData.user.age} ans
-- Niveau: ${requestData.user.fitness_level}
-- Objectif: ${requestData.user.goal}
+- Âge: ${fmt(requestData.user.age, " ans")}
+- Niveau: ${fmt(requestData.user.fitness_level)}
+- Objectif: ${fmt(requestData.user.goal)}
 ${requestData.user.injuries ? `- Contraintes: ${requestData.user.injuries}` : ""}
 
 Série terminée:
@@ -306,13 +310,9 @@ Ne réponds QUE avec le JSON, sans texte avant ou après.`
       quality: requestData.live.quality,
     });
 
-    // Incrémenter le compteur d'appels IA
-    await supabase
-      .from("user_ai_subscriptions")
-      .update({
-        ai_calls_this_month: subscription.ai_calls_this_month + 1,
-      })
-      .eq("id", subscription.id);
+    // Incrémenter le compteur d'appels IA de façon atomique (évite les pertes en cas d'appels simultanés).
+    const { error: counterError } = await supabase.rpc("increment_ai_call_counter", { p_user_id: user.id });
+    if (counterError) console.error("Compteur IA non incrémenté:", counterError.message);
 
     console.log("✅ Compteur d'appels incrémenté:", subscription.ai_calls_this_month + 1);
 
@@ -325,7 +325,7 @@ Ne réponds QUE avec le JSON, sans texte avant ou après.`
   } catch (error) {
     console.error("Error:", error);
     return new Response(
-      JSON.stringify({ error: error.message || "Internal server error" }),
+      JSON.stringify({ error: error instanceof Error ? error.message : "Internal server error" }),
       {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },

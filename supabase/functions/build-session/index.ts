@@ -1,5 +1,9 @@
 import { createClient } from "npm:@supabase/supabase-js@2.95.3";
 
+/** Affiche « non renseigné » plutôt que « null ans » / « undefinedkg » dans le prompt. */
+const fmt = (value: unknown, suffix = ""): string =>
+  value === null || value === undefined || value === "" ? "non renseigné" : `${value}${suffix}`;
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
@@ -113,6 +117,37 @@ Deno.serve(async (req: Request) => {
 
     console.log("✅ Utilisateur authentifié - Génération de séance autorisée");
 
+    // Contrôle d'accès côté serveur : auparavant cette fonction ne vérifiait ni
+    // l'abonnement ni le quota, et le compteur n'était jamais incrémenté.
+    const { data: subscription } = await supabase
+      .from("user_ai_subscriptions")
+      .select("id, ai_calls_this_month, plan:ai_subscription_plans!user_ai_subscriptions_plan_id_fkey (has_session_generation, max_ai_calls_per_month, display_name)")
+      .eq("user_id", user.id)
+      .eq("status", "active")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const plan = (subscription as any)?.plan;
+    if (!subscription || !plan?.has_session_generation) {
+      return new Response(
+        JSON.stringify({
+          error: "Feature not available in your plan",
+          message: "La génération de séances par l'IA est incluse dans l'abonnement Pro.",
+        }),
+        { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+    if (subscription.ai_calls_this_month >= plan.max_ai_calls_per_month) {
+      return new Response(
+        JSON.stringify({
+          error: "Monthly limit reached",
+          message: `Limite mensuelle atteinte (${plan.max_ai_calls_per_month} analyses).`,
+        }),
+        { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     const requestData: BuildSessionRequest = await req.json();
 
     const historyContext = requestData.history?.last_sessions
@@ -128,14 +163,14 @@ Séance ${i + 1} (${s.date}):
     // Préparer le contexte utilisateur pour le prompt ChatGPT
     const userContext = `
 Profil utilisateur:
-- Âge: ${requestData.user.age} ans
-- Taille: ${requestData.user.height_cm}cm
-- Poids: ${requestData.user.weight_kg}kg
-- Niveau: ${requestData.user.fitness_level}
-- Objectif: ${requestData.user.goal}
-- Fréquence: ${requestData.user.training_frequency}x/semaine
+- Âge: ${fmt(requestData.user.age, " ans")}
+- Taille: ${fmt(requestData.user.height_cm, " cm")}
+- Poids: ${fmt(requestData.user.weight_kg, " kg")}
+- Niveau: ${fmt(requestData.user.fitness_level)}
+- Objectif: ${fmt(requestData.user.goal)}
+- Fréquence: ${fmt(requestData.user.training_frequency, "x/semaine")}
 ${requestData.user.injuries ? `- Contraintes: ${requestData.user.injuries}` : ""}
-- Matériel disponible: ${requestData.constraints.equipment.join(", ") || "Complet"}
+- Matériel disponible: ${(requestData.constraints.equipment ?? []).join(", ") || "Complet"}
 
 Contraintes pour cette séance:
 - Temps disponible: ${requestData.constraints.available_time_min} minutes
@@ -269,6 +304,9 @@ Ne réponds QUE avec le JSON, sans texte avant ou après.`
 
     console.log("✅ Séance générée avec succès");
 
+    const { error: counterError } = await supabase.rpc("increment_ai_call_counter", { p_user_id: user.id });
+    if (counterError) console.error("Compteur IA non incrémenté:", counterError.message);
+
     return new Response(JSON.stringify(session), {
       headers: {
         ...corsHeaders,
@@ -278,7 +316,7 @@ Ne réponds QUE avec le JSON, sans texte avant ou après.`
   } catch (error) {
     console.error("Error:", error);
     return new Response(
-      JSON.stringify({ error: error.message || "Internal server error" }),
+      JSON.stringify({ error: error instanceof Error ? error.message : "Internal server error" }),
       {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },

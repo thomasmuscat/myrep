@@ -84,9 +84,10 @@ export default function WorkoutsScreen() {
   );
   
   // Filtrer les séances en fonction de la recherche
-  const filteredWorkouts = workouts.filter(workout => 
-    workout.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    workout.description.toLowerCase().includes(searchQuery.toLowerCase())
+  const query = searchQuery.trim().toLowerCase();
+  const filteredWorkouts = workouts.filter(workout =>
+    workout.name.toLowerCase().includes(query) ||
+    (workout.description ?? '').toLowerCase().includes(query)
   );
   
   // Calculer le nombre de séances par catégorie
@@ -147,12 +148,12 @@ export default function WorkoutsScreen() {
             console.log('📦 Bouton Archiver cliqué');
             try {
               console.log('📦 Appel de archiveWorkout...');
-              await archiveWorkout(workoutId);
-              console.log('📦 Archivage réussi, rechargement...');
-              setTimeout(() => {
-                loadWorkouts();
-                console.log('📦 Rechargement lancé');
-              }, 100);
+              const archived = await archiveWorkout(workoutId);
+              if (!archived) {
+                Alert.alert('Erreur', 'La séance n\'a pas pu être archivée.');
+                return;
+              }
+              setWorkouts(prev => prev.filter(w => w.id !== workoutId));
             } catch (error) {
               console.error('📦 Erreur lors de l\'archivage:', error);
             }
@@ -181,7 +182,7 @@ export default function WorkoutsScreen() {
   };
 
   // Rendu d'une séance dans la liste des séances par catégorie
-  const renderCategoryWorkoutItem = ({ item }: { item: Workout }) => (
+  const renderCategoryWorkoutItem = ({ item }: { item: WorkoutWithExercises }) => (
     <TouchableOpacity 
       style={styles.categoryWorkoutItem}
       onPress={() => {
