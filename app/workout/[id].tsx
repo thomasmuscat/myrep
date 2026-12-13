@@ -46,7 +46,6 @@ function RepCounter({
   const quality = liveMetrics?.quality ?? 0;
   const progress = useSharedValue(0);
   const circleProgress = useSharedValue(0);
-  const [feedback, setFeedback] = useState('');
 
   const getQualityColor = (quality: number) => {
     if (quality >= 70) return '#4CD964';
@@ -86,11 +85,12 @@ function RepCounter({
       circleProgress.value = withSpring(0.5);
     }
 
-    setFeedback(getFeedbackMessage());
   // Intentionnel : valeurs animées stables / exécution au montage ou à chaque changement listé.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentReps, totalReps, quality]);
 
+
+  const feedback = getFeedbackMessage();
 
   return (
     <View style={styles.repCounterContainer}>
@@ -473,8 +473,10 @@ export default function WorkoutScreen() {
   const exerciseWithTechnique = baseExercise ? getExerciseWithTechnique(baseExercise, currentSubExerciseIndex) : null;
   const currentExercise = exerciseWithTechnique?.exercise || baseExercise;
 
+  // Réinitialise l'état de la technique à chaque changement d'exercice (synchronisation volontaire).
   useEffect(() => {
     if (currentExercise) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setIsManualMode(currentExercise.reps === 0 || currentExercise.sets === 0);
       setInitialWeight(currentExercise.weight);
       setCurrentDropIndex(0);
@@ -558,7 +560,9 @@ export default function WorkoutScreen() {
 
   // Chaque rep détectée par le boîtier passe par le même comptage que le bouton manuel.
   const countRepRef = useRef(countRep);
-  countRepRef.current = countRep;
+  useEffect(() => {
+    countRepRef.current = countRep;
+  });
   useEffect(() => DeviceManager.onRep(event => countRepRef.current(event)), []);
 
   const liveMetrics = sensorSource && setEvents.length

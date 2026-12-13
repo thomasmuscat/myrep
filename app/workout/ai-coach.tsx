@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, Send, Sparkles, Dumbbell, Clock, Calendar, Play } from 'lucide-react-native';
@@ -290,7 +290,7 @@ export default function AiCoachScreen() {
   /** null tant que l'abonnement n'est pas chargé. */
   const [hasAIAccess, setHasAIAccess] = useState<boolean | null>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
-  const scrollViewRef = useRef<ScrollView>(null);
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   // Suggestions rapides pour aider l'utilisateur
   const quickSuggestions: QuickSuggestion[] = [

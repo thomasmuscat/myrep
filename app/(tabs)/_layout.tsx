@@ -1,6 +1,6 @@
 import { Redirect, Tabs } from 'expo-router';
 import { House as Home, Dumbbell, History, User, Zap } from 'lucide-react-native';
-import { View, StyleSheet, Platform } from 'react-native';
+import { View, StyleSheet, Platform, type ColorValue } from 'react-native';
 import { useMemo } from 'react';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { useSession } from '@/hooks/useSession';
@@ -125,7 +125,7 @@ export default function TabLayout() {
   );
 }
 
-function AnimatedLabel({ focused, color, label }: { focused: boolean; color: string; label: string }) {
+function AnimatedLabel({ focused, color, label }: { focused: boolean; color: ColorValue; label: string }) {
   const animatedStyle = useAnimatedStyle(() => {
     return {
       opacity: withSpring(focused ? 1 : 0, {

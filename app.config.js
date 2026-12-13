@@ -12,7 +12,6 @@ export default {
     // À déclarer dans Supabase : Authentication > URL Configuration > Redirect URLs.
     scheme: 'myrep',
     userInterfaceStyle: 'light',
-    newArchEnabled: true,
     splash: {
       image: './assets/images/splash.png',
       resizeMode: 'contain',

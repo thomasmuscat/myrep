@@ -63,15 +63,6 @@ export default function PowerIndexScreen() {
     }
   };
 
-  const getAthleteProfileIcon = (profile: string) => {
-    switch (profile) {
-      case 'explosive': return Zap;
-      case 'strength': return Flame;
-      case 'endurance': return Activity;
-      default: return Target;
-    }
-  };
-
   const getTrendColor = (trend: string | null) => {
     if (trend === 'improving') return '#06D6A0';
     if (trend === 'declining') return '#FF6B6B';
@@ -95,7 +86,6 @@ export default function PowerIndexScreen() {
     );
   }
 
-  const AthleteIcon = mpiProfile ? getAthleteProfileIcon(mpiProfile.athleteProfile) : Target;
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -126,7 +116,7 @@ export default function PowerIndexScreen() {
                 </Text>
               </View>
               <View style={[styles.profileBadge, { backgroundColor: getAthleteProfileColor(mpiProfile?.athleteProfile || 'undefined') }]}>
-                <AthleteIcon size={24} color="#fff" strokeWidth={2.5} />
+                <AthleteProfileIcon profile={mpiProfile?.athleteProfile} />
               </View>
             </View>
 
@@ -300,6 +290,16 @@ export default function PowerIndexScreen() {
       </ScrollView>
     </SafeAreaView>
   );
+}
+
+function AthleteProfileIcon({ profile }: { profile?: string }) {
+  const props = { size: 24, color: '#fff', strokeWidth: 2.5 };
+  switch (profile) {
+    case 'explosive': return <Zap {...props} />;
+    case 'strength': return <Flame {...props} />;
+    case 'endurance': return <Activity {...props} />;
+    default: return <Target {...props} />;
+  }
 }
 
 const styles = StyleSheet.create({

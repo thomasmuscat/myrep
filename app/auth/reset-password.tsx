@@ -4,7 +4,7 @@
  * #access_token=…&refresh_token=…&type=recovery
  * (L'ancien lien pointait vers une route inexistante : la réinitialisation n'aboutissait jamais.)
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, KeyboardAvoidingView, Platform } from 'react-native';
 import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
@@ -23,26 +23,29 @@ const readTokens = (url: string | null) => {
 
 export default function ResetPasswordScreen() {
   const url = Linking.useURL();
+  const currentUrl = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.href : url;
+  const tokens = useMemo(() => readTokens(currentUrl), [currentUrl]);
+  const [sessionError, setSessionError] = useState(false);
   const [ready, setReady] = useState(false);
-  const [linkError, setLinkError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
 
+  // Sur mobile, l'URL arrive après le premier rendu (null) : on n'affiche l'erreur qu'une fois l'URL connue.
+  const urlKnown = Platform.OS === 'web' || url !== null;
+  const linkError = (urlKnown && !tokens) || sessionError
+    ? 'Lien invalide ou expiré. Refaites une demande de réinitialisation.'
+    : null;
+
   useEffect(() => {
-    const currentUrl = Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.href : url;
-    const tokens = readTokens(currentUrl);
-    if (!tokens) {
-      if (url !== null || Platform.OS === 'web') setLinkError('Lien invalide ou expiré. Refaites une demande de réinitialisation.');
-      return;
-    }
-    supabase.auth.setSession(tokens).then(({ error: sessionError }) => {
-      if (sessionError) setLinkError('Lien invalide ou expiré. Refaites une demande de réinitialisation.');
+    if (!tokens) return;
+    supabase.auth.setSession(tokens).then(({ error: e }) => {
+      if (e) setSessionError(true);
       else setReady(true);
     });
-  }, [url]);
+  }, [tokens]);
 
   const submit = async () => {
     if (password.length < 8) return setError('Le mot de passe doit contenir au moins 8 caractères.');

@@ -5,6 +5,9 @@ import { TechniqueType } from './TrainingTechniques';
 import { TechniqueParameters, Exercise } from './WorkoutStorage';
 import { getExercisesByCategory } from './ExerciseData';
 
+/** Identifiant local temporaire (avant enregistrement en base). */
+const newLocalId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
 interface TechniqueConfigModalProps {
   visible: boolean;
   techniqueType: TechniqueType;
@@ -30,6 +33,8 @@ export default function TechniqueConfigModal({
 
   useEffect(() => {
     if (currentParams) {
+      // Synchronisation volontaire avec la sélection (valeurs par défaut de la technique).
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setParams(currentParams);
     } else {
       setParams({});
@@ -51,7 +56,7 @@ export default function TechniqueConfigModal({
 
   const addLinkedExercise = (exerciseData: any) => {
     const newExercise: Exercise = {
-      id: Date.now().toString(),
+      id: newLocalId(),
       name: exerciseData.name,
       sets: currentExercise.sets,
       reps: currentExercise.reps,

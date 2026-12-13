@@ -16,12 +16,6 @@ export default function MPIRankingsScreen() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [userRank, setUserRank] = useState<{ rank: number; totalUsers: number; percentile: number } | null>(null);
 
-  useEffect(() => {
-    loadRankings();
-  // Intentionnel : valeurs animées stables / exécution au montage ou à chaque changement listé.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPeriod, selectedCategory]);
-
   const loadRankings = async () => {
     try {
       setLoading(true);
@@ -43,6 +37,15 @@ export default function MPIRankingsScreen() {
       setLoading(false);
     }
   };
+  useEffect(() => {
+    // Chargement asynchrone (l'indicateur de chargement est activé immédiatement).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadRankings();
+  // Intentionnel : rechargement à chaque changement de période ou de catégorie.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPeriod, selectedCategory]);
+
+
 
   const getMedalColor = (position: number) => {
     if (position === 1) return '#FFD700'; // Gold

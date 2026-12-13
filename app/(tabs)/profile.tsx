@@ -100,6 +100,22 @@ export default function ProfileScreen() {
     }
   }, []);
   
+  const loadSubscriptionData = async () => {
+    try {
+
+      const plans = await aiSubscriptionService.getAvailablePlans();
+      setAvailablePlans(plans);
+
+      const subscription = await aiSubscriptionService.getUserSubscription();
+      setCurrentSubscription(subscription);
+
+      const remaining = await aiSubscriptionService.getRemainingCalls();
+      setRemainingCalls(remaining);
+    } catch (error) {
+      console.error('Error loading subscription data:', error);
+    }
+  };
+
   // Recharger les trophées à chaque fois que l'écran est affiché
   useFocusEffect(
     useCallback(() => {
@@ -108,25 +124,6 @@ export default function ProfileScreen() {
     }, [loadTrophies])
   );
 
-  const loadSubscriptionData = async () => {
-    try {
-      console.log('🔄 Chargement des données d\'abonnement...');
-
-      const plans = await aiSubscriptionService.getAvailablePlans();
-      console.log('📋 Plans disponibles:', plans.length);
-      setAvailablePlans(plans);
-
-      const subscription = await aiSubscriptionService.getUserSubscription();
-      console.log('💳 Abonnement actuel:', subscription?.plan?.display_name || 'Aucun');
-      setCurrentSubscription(subscription);
-
-      const remaining = await aiSubscriptionService.getRemainingCalls();
-      console.log('🎯 Appels restants:', remaining);
-      setRemainingCalls(remaining);
-    } catch (error) {
-      console.error('Error loading subscription data:', error);
-    }
-  };
 
   const handleSelectPlan = async (planName: string) => {
     const plan = availablePlans.find(p => p.name === planName);

@@ -1,17 +1,17 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, Animated, Easing } from 'react-native';
 import { router } from 'expo-router';
 
 export default function AnimatedSplash() {
   // Animations
-  const logoScale = useRef(new Animated.Value(1.2)).current;
-  const myOpacity = useRef(new Animated.Value(1)).current;
-  const epOpacity = useRef(new Animated.Value(1)).current;
-  const initialDotOpacity = useRef(new Animated.Value(1)).current;
-  const rScale = useRef(new Animated.Value(1)).current;
-  const rOpacity = useRef(new Animated.Value(1)).current;
-  const containerOpacity = useRef(new Animated.Value(1)).current;
-  const backgroundScale = useRef(new Animated.Value(1)).current;
+  const logoScale = useState(() => new Animated.Value(1.2))[0];
+  const myOpacity = useState(() => new Animated.Value(1))[0];
+  const epOpacity = useState(() => new Animated.Value(1))[0];
+  const initialDotOpacity = useState(() => new Animated.Value(1))[0];
+  const rScale = useState(() => new Animated.Value(1))[0];
+  const rOpacity = useState(() => new Animated.Value(1))[0];
+  const containerOpacity = useState(() => new Animated.Value(1))[0];
+  const backgroundScale = useState(() => new Animated.Value(1))[0];
 
   useEffect(() => {
     // Séquence d'animation

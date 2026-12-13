@@ -14,9 +14,7 @@ import * as WorkoutStorage from '../../components/WorkoutStorage';
 import { summarizeHistory, weeklyAverage, currentWeekByDay } from '../../components/WorkoutMetrics';
 
 export default function HomeScreen() {
-  const [greeting, setGreeting] = useState('');
   const [userName, setUserName] = useState('');
-  const [currentDate, setCurrentDate] = useState('');
   const [recentWorkouts, setRecentWorkouts] = useState<WorkoutStorage.WorkoutWithExercises[]>([]);
   const [loading, setLoading] = useState(true);
   const [recentTrophies, setRecentTrophies] = useState<RecentTrophy[]>([]);
@@ -55,29 +53,15 @@ export default function HomeScreen() {
     loadUserProfile();
   }, []);
   
+  // Horloge rafraîchie toutes les minutes : salutation et date en sont dérivées.
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    // Mettre à jour le message de bienvenue en fonction de l'heure
-    const updateGreeting = () => {
-      const hour = new Date().getHours();
-      if (hour < 6) setGreeting('Bonsoir');
-      else if (hour < 12) setGreeting('Bonjour');
-      else if (hour < 18) setGreeting('Bon après-midi');
-      else setGreeting('Bonsoir');
-    };
-    
-    // Mettre à jour le message immédiatement
-    updateGreeting();
-    
-    // Configurer un intervalle pour mettre à jour le message toutes les heures
-    const intervalId = setInterval(updateGreeting, 60 * 60 * 1000);
-    
-    // Formater la date actuelle
-    const options: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'long', day: 'numeric' };
-    setCurrentDate(new Date().toLocaleDateString('fr-FR', options));
-    
-    // Nettoyer l'intervalle lors du démontage du composant
+    const intervalId = setInterval(() => setNow(new Date()), 60 * 1000);
     return () => clearInterval(intervalId);
   }, []);
+  const hour = now.getHours();
+  const greeting = hour < 6 ? 'Bonsoir' : hour < 12 ? 'Bonjour' : hour < 18 ? 'Bon après-midi' : 'Bonsoir';
+  const currentDate = now.toLocaleDateString('fr-FR', { weekday: 'long', month: 'long', day: 'numeric' });
 
   // Charger les séances récentes et l'historique pour calculer les statistiques
   const loadRecentWorkoutsAndHistory = async () => {

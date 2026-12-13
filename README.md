@@ -7,19 +7,30 @@ les répétitions et mesure vitesse, amplitude et tempo.
 - **Back-end** : Supabase (Auth, Postgres + RLS, Edge Functions pour l'IA)
 - **Boîtier** : ESP32 + IMU, Bluetooth Low Energy — protocole dans `docs/protocole-ble.md`
 
-## Démarrer
+## Démarrer (Expo Go, SDK 58)
+
+1. Installer **Expo Go** (version SDK 58) sur le téléphone.
+2. Sur l'ordinateur :
 
 ```bash
 cp .env.example .env        # renseigner l'URL et la clé anon Supabase
 npm install
-npm run dev                 # Expo Go / web : tout sauf le Bluetooth réel
+npm start                   # ouvre directement en mode Expo Go
 ```
 
-Le Bluetooth réel nécessite une build de développement (module natif) :
+3. Scanner le QR code (appareil photo sur iPhone, application Expo Go sur Android).
+   Téléphone et ordinateur doivent être sur le même Wi-Fi ; sinon : `npx expo start --go --tunnel`.
+
+Dans Expo Go, tout fonctionne **sauf le Bluetooth réel** : utiliser le simulateur du boîtier.
+
+### Build de développement (Bluetooth réel)
+
+Le module Bluetooth natif n'existe pas dans Expo Go :
 
 ```bash
 npx expo run:ios            # ou npx expo run:android
 # sans Mac : eas build --profile development --platform ios
+npm run start:dev-client
 ```
 
 ## Tester le boîtier sans boîtier

@@ -10,6 +10,9 @@ import { trainingTechniques, TechniqueType } from '../../components/TrainingTech
 import TechniqueConfigModal from '../../components/TechniqueConfigModal';
 import { TechniqueParameters } from '../../components/WorkoutStorage';
 
+/** Identifiant local temporaire (avant enregistrement en base). */
+const newLocalId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
 export default function CreateWorkoutScreen() {
   const [workoutName, setWorkoutName] = useState('');
   const [workoutDescription, setWorkoutDescription] = useState('');
@@ -52,7 +55,7 @@ export default function CreateWorkoutScreen() {
   // Add a new exercise
   const addExercise = (exerciseData: any) => {
     const newExercise: Exercise = {
-      id: Date.now().toString(),
+      id: newLocalId(),
       name: exerciseData.name,
       sets: 3,
       reps: 10,

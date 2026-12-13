@@ -12,6 +12,9 @@ import {
   ExerciseGroup
 } from '../../components/TrainingTechniques';
 
+/** Identifiant local temporaire (avant enregistrement en base). */
+const newLocalId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
 export default function CreateTechniqueScreen() {
   // États pour la technique
   const [selectedTechniqueId, setSelectedTechniqueId] = useState<string>('');
@@ -44,6 +47,8 @@ export default function CreateTechniqueScreen() {
     if (selectedTechniqueId) {
       const technique = trainingTechniques.find(t => t.id === selectedTechniqueId);
       if (technique) {
+        // Synchronisation volontaire avec la sélection (valeurs par défaut de la technique).
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setSelectedTechnique(technique);
         setSets(technique.defaultSets);
         setRestBetweenExercises(technique.restBetweenExercises);
@@ -110,7 +115,7 @@ export default function CreateTechniqueScreen() {
   // Ajouter un exercice
   const addExercise = (exerciseData: ExerciseData) => {
     const newExercise: Exercise = {
-      id: Date.now().toString(),
+      id: newLocalId(),
       name: exerciseData.name,
       sets: 3,
       reps: 10,
