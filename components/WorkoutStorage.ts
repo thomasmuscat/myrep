@@ -8,6 +8,7 @@
  */
 import { supabase, Database } from './SupabaseClient';
 import { TechniqueType } from './TrainingTechniques';
+import type { SetSensorSummary } from './device/setAnalysis';
 
 type WorkoutRow = Database['public']['Tables']['workouts']['Row'];
 type ExerciseRow = Database['public']['Tables']['exercises']['Row'];
@@ -35,6 +36,8 @@ export interface Exercise {
   /** Repos entre les séries, en secondes. */
   restTime: number;
   notes?: string | null;
+  /** Tempo cible « excentrique-pause-concentrique-pause », ex. « 3-1-1-0 ». */
+  tempo?: string | null;
   imageUrl?: string;
   techniqueType?: TechniqueType;
   techniqueParams?: TechniqueParameters;
@@ -67,6 +70,8 @@ export interface PerformedSet {
   reps: number;
   weight: number;
   completedAt: string;
+  /** Mesures du boîtier (ou du simulateur) pour cette série, si disponibles. */
+  sensor?: SetSensorSummary;
 }
 
 /** Exercice tel qu'enregistré dans `workout_history.exercises` (jsonb). */
@@ -127,6 +132,7 @@ export const mapExerciseRow = (row: ExerciseRow): Exercise => ({
   weight: Math.max(0, toNumber(row.weight_kg, 0)),
   restTime: row.rest_seconds ?? 60,
   notes: row.notes,
+  tempo: row.tempo ?? null,
   techniqueType: toTechnique(row.technique_type),
   techniqueParams: (row.technique_params as TechniqueParameters | null) ?? undefined,
   linkedExercises: Array.isArray(row.linked_exercises)
@@ -205,7 +211,7 @@ export interface NewWorkoutInput {
   /** Durée estimée en minutes. */
   duration?: number;
   restTimeBetweenExercises?: number;
-  exercises: Array<Omit<Exercise, 'id'> & { id?: string }>;
+  exercises: (Omit<Exercise, 'id'> & { id?: string })[];
 }
 
 const toExerciseInsert = (workoutId: string, ex: NewWorkoutInput['exercises'][number], index: number): ExerciseInsertRow => ({
@@ -217,6 +223,7 @@ const toExerciseInsert = (workoutId: string, ex: NewWorkoutInput['exercises'][nu
   notes: ex.notes ?? null,
   order_index: index,
   weight_kg: Math.max(0, toNumber(ex.weight, 0)),
+  tempo: ex.tempo?.trim() || null,
   technique_type: ex.techniqueType ?? null,
   technique_params: (ex.techniqueParams as Record<string, number> | undefined) ?? null,
   linked_exercises: ex.linkedExercises?.length
@@ -231,9 +238,15 @@ const toExerciseInsert = (workoutId: string, ex: NewWorkoutInput['exercises'][nu
     : null,
 });
 
-/** Retire les colonnes ajoutées par la migration de décembre 2026 (repli si elle n'est pas encore appliquée). */
-const stripExtendedColumns = (row: ExerciseInsertRow): ExerciseInsertRow => {
-  const { weight_kg, technique_type, technique_params, linked_exercises, ...base } = row;
+/** Sans la colonne `tempo` (migration 20261213180000 non appliquée). */
+const withoutTempo = (row: ExerciseInsertRow): ExerciseInsertRow => {
+  const { tempo, ...rest } = row;
+  return rest;
+};
+
+/** Sans aucune colonne ajoutée en décembre 2026 (migration 20261213120000 non appliquée). */
+const baseColumnsOnly = (row: ExerciseInsertRow): ExerciseInsertRow => {
+  const { weight_kg, technique_type, technique_params, linked_exercises, tempo, ...base } = row;
   return base;
 };
 
@@ -265,11 +278,15 @@ export const saveWorkout = async (input: NewWorkoutInput): Promise<WorkoutWithEx
   const rows = input.exercises.map((ex, i) => toExerciseInsert(workoutRow.id, ex, i));
 
   if (rows.length > 0) {
+    // Repli progressif si une migration n'est pas encore appliquée en production.
     let { error } = await supabase.from('exercises').insert(rows);
-
+    if (isMissingColumnError(error)) {
+      console.warn('[WorkoutStorage] Colonne tempo absente : appliquez la migration 20261213180000.');
+      ({ error } = await supabase.from('exercises').insert(rows.map(withoutTempo)));
+    }
     if (isMissingColumnError(error)) {
       console.warn('[WorkoutStorage] Colonnes étendues absentes : appliquez la migration 20261213120000. Enregistrement sans charge ni technique.');
-      ({ error } = await supabase.from('exercises').insert(rows.map(stripExtendedColumns)));
+      ({ error } = await supabase.from('exercises').insert(rows.map(baseColumnsOnly)));
     }
 
     if (error) {
@@ -313,6 +330,7 @@ const mapHistoryExercise = (raw: any): HistoryExercise => {
         reps: Math.max(0, Math.round(toNumber(s?.reps, 0))),
         weight: Math.max(0, toNumber(s?.weight, 0)),
         completedAt: String(s?.completedAt ?? ''),
+        sensor: s?.sensor ?? undefined,
       }))
     : undefined;
 

@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import * as Linking from 'expo-linking';
 import { supabase } from './SupabaseClient';
 import { Session, User } from '@supabase/supabase-js';
 
@@ -40,9 +42,11 @@ export const signOut = async () => {
 };
 
 export const resetPassword = async (email: string) => {
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: 'myapp://auth/reset-password',
-  });
+  // Lien de l'e-mail : ouvre l'écran app/auth/reset-password (app native, ou la même page sur le web).
+  const redirectTo = Platform.OS === 'web' && typeof window !== 'undefined'
+    ? `${window.location.origin}/auth/reset-password`
+    : Linking.createURL('/auth/reset-password');
+  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
 
   if (error) throw error;
 };

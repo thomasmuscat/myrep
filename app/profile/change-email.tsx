@@ -136,10 +136,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   title: {
+    fontFamily: 'Ibrand',
     fontSize: 20,
-    fontWeight: 'bold',
     color: '#333',
-    fontFamily: 'Inter-Bold',
   },
   placeholder: {
     width: 40,

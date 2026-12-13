@@ -1,18 +1,19 @@
-import { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Switch, Alert, Modal, FlatList } from 'react-native';
+import { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, Modal, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { User, Settings, Bell, Shield, CircleHelp as HelpCircle, LogOut, ChevronRight, Moon, Mail, Lock, Award, Trophy, X, Sparkles, Check } from 'lucide-react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
+import * as Linking from 'expo-linking';
 import { getCurrentUser, signOut } from '../../components/SupabaseAuthService';
 import { getProfile } from '../../components/SupabaseProfileService';
-import { getUserTrophies, getUnlockedTrophies, getInProgressTrophies, Trophy as TrophyType, checkAndUpdateTrophies } from '../../components/TrophySystem';
+import { getUserTrophies, getUnlockedTrophies, Trophy as TrophyType, checkAndUpdateTrophies } from '../../components/TrophySystem';
 import { TrophyCategory, TrophyTier } from '../../components/TrophyIcons';
+import TrophyBadge from '../../components/TrophyBadge';
 import { aiSubscriptionService, AISubscriptionPlan, UserAISubscription } from '../../components/AISubscriptionService';
 import { getWorkoutHistory } from '../../components/WorkoutStorage';
 import { summarizeHistory } from '../../components/WorkoutMetrics';
-import BluetoothManager from '../../components/BluetoothManager';
+import { useDevice } from '../../components/device/DeviceManager';
 
 // Interface pour les données du profil utilisateur
 interface UserProfile {
@@ -28,13 +29,9 @@ interface UserProfile {
 }
 
 export default function ProfileScreen() {
-  const [darkMode, setDarkMode] = useState(false);
-  const [notifications, setNotifications] = useState(true);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
   const [trophies, setTrophies] = useState<TrophyType[]>([]);
   const [unlockedTrophies, setUnlockedTrophies] = useState<TrophyType[]>([]);
-  const [inProgressTrophies, setInProgressTrophies] = useState<TrophyType[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<TrophyCategory | null>(null);
   const [showTrophyModal, setShowTrophyModal] = useState(false);
   const [selectedTrophy, setSelectedTrophy] = useState<TrophyType | null>(null);
@@ -43,7 +40,8 @@ export default function ProfileScreen() {
   const [currentSubscription, setCurrentSubscription] = useState<UserAISubscription | null>(null);
   const [remainingCalls, setRemainingCalls] = useState<number>(0);
   const [activity, setActivity] = useState({ reps: 0, workouts: 0 });
-  const connectedDevice = BluetoothManager.getInstance().getConnectedDevice();
+  const deviceSnapshot = useDevice();
+  const connectedDevice = deviceSnapshot.status === 'connected' ? deviceSnapshot.device : null;
 
   // Rechargé à chaque affichage : les modifications faites dans « Modifier le profil »
   // apparaissent désormais immédiatement au retour sur cet écran.
@@ -51,7 +49,6 @@ export default function ProfileScreen() {
     useCallback(() => {
     const loadUserProfile = async () => {
       try {
-        setLoading(true);
         const user = await getCurrentUser();
 
         if (user) {
@@ -78,7 +75,6 @@ export default function ProfileScreen() {
       } catch (error) {
         console.error('Erreur lors du chargement du profil:', error);
       } finally {
-        setLoading(false);
       }
     };
 
@@ -99,10 +95,6 @@ export default function ProfileScreen() {
       // Récupérer les trophées débloqués
       const unlocked = await getUnlockedTrophies();
       setUnlockedTrophies(unlocked);
-      
-      // Récupérer les trophées en progression
-      const inProgress = await getInProgressTrophies();
-      setInProgressTrophies(inProgress);
     } catch (error) {
       console.error('Erreur lors du chargement des trophées:', error);
     }
@@ -291,7 +283,18 @@ export default function ProfileScreen() {
     return Array.from(categories);
   };
   
-  const menuItems = [
+  interface MenuItem {
+    title: string;
+    icon: string;
+    color: string;
+    action?: () => void;
+    badge?: string;
+    toggle?: boolean;
+    value?: boolean;
+    onToggle?: (value: boolean) => void;
+  }
+
+  const menuItems: MenuItem[] = [
     {
       title: 'Paramètres du compte',
       icon: 'User',
@@ -317,39 +320,13 @@ export default function ProfileScreen() {
       color: '#5856D6',
       action: handleChangePassword
     },
-    {
-      title: 'Notifications',
-      icon: 'Bell',
-      color: '#FF9500',
-      toggle: true,
-      value: notifications,
-      onToggle: (value: boolean) => {
-        setNotifications(value);
-        Alert.alert('Notifications', value ? 'Notifications activées' : 'Notifications désactivées');
-      }
-    },
-    {
-      title: 'Mode sombre',
-      icon: 'Moon',
-      color: '#5856D6',
-      toggle: true,
-      value: darkMode,
-      onToggle: (value: boolean) => {
-        setDarkMode(value);
-        Alert.alert('Mode sombre', value ? 'Mode sombre activé (prochainement)' : 'Mode clair activé');
-      }
-    },
-    {
-      title: 'Confidentialité',
-      icon: 'Shield',
-      color: '#34C759',
-      action: () => Alert.alert('Confidentialité', 'Paramètres de confidentialité à venir prochainement')
-    },
+    // « Notifications », « Mode sombre » et « Confidentialité » ont été retirés : ils n'avaient
+    // aucun effet (pas de SDK de notifications, pas de thème sombre, simple alerte « à venir »).
     {
       title: 'Aide & Support',
       icon: 'HelpCircle',
       color: '#FF2D55',
-      action: () => Alert.alert('Aide & Support', 'Besoin d\'aide ? Contactez-nous à support@myrep.com')
+      action: () => Linking.openURL('mailto:support@myrep.com?subject=MyRep%20-%20Aide')
     },
     { 
       title: 'Déconnexion', 
@@ -531,10 +508,7 @@ export default function ProfileScreen() {
                         } : styles.trophyIconContainerLocked
                       ]}>
                         {item.isUnlocked ? (
-                          <Image 
-                            source={{ uri: item.imageUrl }} 
-                            style={styles.trophyIcon}
-                          />
+                          <TrophyBadge category={item.category} tier={item.tier} size={26} />
                         ) : (
                           <Trophy size={24} color="#8E8E93" />
                         )}
@@ -626,7 +600,9 @@ export default function ProfileScreen() {
               <View style={styles.deviceInfo}>
                 <Text style={styles.deviceName}>{connectedDevice?.name ?? 'Boîtier MyRep'}</Text>
                 <Text style={styles.deviceStatus}>
-                  {connectedDevice ? 'Connecté (simulation)' : 'Aucun boîtier connecté'}
+                  {connectedDevice
+                    ? connectedDevice.transport === 'simulator' ? 'Simulateur connecté' : 'Connecté'
+                    : 'Aucun boîtier connecté'}
                 </Text>
               </View>
               <TouchableOpacity style={styles.deviceButton} onPress={() => router.push('/workout/connect-device')}>
@@ -752,10 +728,7 @@ export default function ProfileScreen() {
                     borderColor: getTrophyTierColor(selectedTrophy.tier)
                   }
                 ]}>
-                  <Image 
-                    source={{ uri: selectedTrophy.imageUrl }} 
-                    style={styles.trophyModalIcon}
-                  />
+                  <TrophyBadge category={selectedTrophy.category} tier={selectedTrophy.tier} size={44} />
                 </View>
                 
                 <Text style={styles.trophyModalCategory}>{selectedTrophy.category}</Text>
@@ -1177,6 +1150,7 @@ const styles = StyleSheet.create({
     marginRight: 15,
   },
   menuTitle: {
+    fontFamily: 'Inter-Medium',
     flex: 1,
     fontSize: 16,
     color: '#333',

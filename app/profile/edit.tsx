@@ -315,11 +315,10 @@ const styles = StyleSheet.create({
     marginBottom: 30,
   },
   headerTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 28,
-    fontWeight: 'bold',
     color: '#333',
     marginBottom: 10,
-    fontFamily: 'Inter-Bold',
   },
   headerSubtitle: {
     fontSize: 16,
@@ -336,12 +335,11 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter-Regular',
   },
   sectionTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 18,
-    fontWeight: '600',
     color: '#333',
     marginBottom: 15,
     marginTop: 20,
-    fontFamily: 'Inter-SemiBold',
     flexDirection: 'row',
     alignItems: 'center',
   },

@@ -18,6 +18,8 @@ export default function MPIRankingsScreen() {
 
   useEffect(() => {
     loadRankings();
+  // Intentionnel : valeurs animées stables / exécution au montage ou à chaque changement listé.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPeriod, selectedCategory]);
 
   const loadRankings = async () => {
@@ -246,8 +248,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   headerTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 24,
-    fontWeight: '800',
     color: '#1a1a1a',
   },
   headerSubtitle: {

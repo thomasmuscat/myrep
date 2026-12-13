@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, Animated, Easing } from 'react-native';
+import { View, StyleSheet, Animated, Easing } from 'react-native';
 import { router } from 'expo-router';
 
 export default function AnimatedSplash() {
@@ -86,6 +86,8 @@ export default function AnimatedSplash() {
       // Rediriger vers l'écran d'authentification
       router.replace('/auth');
     });
+  // Intentionnel : valeurs animées stables / exécution au montage ou à chaque changement listé.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

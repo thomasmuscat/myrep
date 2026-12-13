@@ -1,14 +1,12 @@
-import { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Image, ActivityIndicator, Alert, Modal, FlatList, ImageBackground, Dimensions } from 'react-native';
+import { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, Alert, Modal, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Search, Plus, ChevronRight, Clock, Filter, Play, Trash2, Archive, Sparkles, Brain, X, Dumbbell, Activity, Zap, Target, Flame } from 'lucide-react-native';
+import { Bluetooth, Search, Plus, ChevronRight, Clock, Play, Archive, Sparkles, Brain, X, Dumbbell, Activity, Zap, Target, Flame } from 'lucide-react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
 import { getAllWorkouts, WorkoutWithExercises, archiveWorkout } from '../../components/WorkoutStorage';
-import MyRepLogo from '../../components/MyRepLogo';
 
-const { width } = Dimensions.get('window');
 
 // Component to render the appropriate category icon
 function CategoryIcon({ name, color }: { name: string, color: string }) {
@@ -109,14 +107,12 @@ export default function WorkoutsScreen() {
     {
       name: 'Programme Personnalisé',
       description: 'Séance optimisée pour vos objectifs et votre niveau actuel',
-      image: 'https://images.unsplash.com/photo-1517838277536-f5f99be501cd?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1740&q=80',
       level: 'Adaptatif',
       duration: '45-60 min'
     },
     {
       name: 'Progression Intelligente',
       description: 'Séance qui s\'adapte à votre progression et évite les plateaux',
-      image: 'https://images.unsplash.com/photo-1534438327276-14e5300c3a48?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1740&q=80',
       level: 'Tous niveaux',
       duration: '30-45 min'
     }
@@ -223,9 +219,10 @@ export default function WorkoutsScreen() {
         <View style={styles.headerButtons}>
           <TouchableOpacity
             style={styles.filterButton}
-            onPress={() => Alert.alert('Filtres', 'Fonctionnalité de filtrage à venir')}
+            onPress={goToConnectDevice}
+            accessibilityLabel="Boîtier MyRep"
           >
-            <Filter size={20} color="#333" />
+            <Bluetooth size={20} color="#333" />
           </TouchableOpacity>
           <TouchableOpacity style={styles.createButton} onPress={goToCreateWorkout}>
             <Plus size={20} color="#fff" />
@@ -368,8 +365,8 @@ export default function WorkoutsScreen() {
                 style={styles.featuredCard}
                 onPress={() => goToAiCoach()}
               >
-                <Image 
-                  source={{ uri: workout.image }} 
+                <LinearGradient
+                  colors={index % 2 === 0 ? ['#648564', '#192D19'] : ['#4E6B4E', '#2F4A2F']}
                   style={styles.featuredImage}
                 />
                 <View style={styles.featuredOverlay}>
@@ -835,8 +832,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   connectTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 16,
-    fontWeight: '600',
     color: '#333',
     marginBottom: 5,
   },

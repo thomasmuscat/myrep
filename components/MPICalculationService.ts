@@ -16,24 +16,28 @@
  */
 
 import { supabase } from './SupabaseClient';
+import {
+  calculateBasicMPI,
+  calculateAdvancedMPI,
+  calculateMPIScores,
+  calculateAmplitudeFactor,
+  calculateRegularityFactor,
+  type MPIComponents,
+  type MPIScore,
+} from './mpiFormulas';
+
+export {
+  calculateBasicMPI,
+  calculateAdvancedMPI,
+  calculateMPIScores,
+  calculateAmplitudeFactor,
+  calculateRegularityFactor,
+};
+export type { MPIComponents, MPIScore };
 
 // ============================================================================
 // TYPES
 // ============================================================================
-
-export interface MPIComponents {
-  loadKg: number;
-  avgConcentricVelocity: number;
-  bodyWeightKg: number;
-  amplitudeFactor?: number; // 0-1, quality of ROM
-  regularityFactor?: number; // 0-1, consistency of reps
-}
-
-export interface MPIScore {
-  basic: number;
-  advanced: number;
-  percentile?: number;
-}
 
 export interface MPISessionSummary {
   id: string;
@@ -81,104 +85,6 @@ export interface MPIExerciseBenchmark {
   trend30days: 'improving' | 'stable' | 'declining' | null;
   stagnationAlert: boolean;
   deloadRecommended: boolean;
-}
-
-// ============================================================================
-// MPI CALCULATION
-// ============================================================================
-
-/**
- * Calculate Basic MPI
- * Formula: (Load × Velocity) / Body Weight
- */
-export function calculateBasicMPI(components: MPIComponents): number {
-  const { loadKg, avgConcentricVelocity, bodyWeightKg } = components;
-
-  if (!bodyWeightKg || bodyWeightKg <= 0) {
-    console.warn('Invalid body weight for MPI calculation');
-    return 0;
-  }
-
-  if (!avgConcentricVelocity || avgConcentricVelocity <= 0) {
-    console.warn('Invalid velocity for MPI calculation');
-    return 0;
-  }
-
-  const mpi = (loadKg * avgConcentricVelocity) / bodyWeightKg;
-  return Math.round(mpi * 1000) / 1000; // Round to 3 decimals
-}
-
-/**
- * Calculate Advanced MPI
- * Formula: (Load × Velocity × Amplitude × Regularity) / Body Weight
- */
-export function calculateAdvancedMPI(components: MPIComponents): number {
-  const {
-    loadKg,
-    avgConcentricVelocity,
-    bodyWeightKg,
-    amplitudeFactor = 1.0,
-    regularityFactor = 1.0
-  } = components;
-
-  if (!bodyWeightKg || bodyWeightKg <= 0) {
-    console.warn('Invalid body weight for MPI calculation');
-    return 0;
-  }
-
-  if (!avgConcentricVelocity || avgConcentricVelocity <= 0) {
-    console.warn('Invalid velocity for MPI calculation');
-    return 0;
-  }
-
-  const mpi = (loadKg * avgConcentricVelocity * amplitudeFactor * regularityFactor) / bodyWeightKg;
-  return Math.round(mpi * 1000) / 1000; // Round to 3 decimals
-}
-
-/**
- * Calculate complete MPI scores
- */
-export function calculateMPIScores(components: MPIComponents): MPIScore {
-  return {
-    basic: calculateBasicMPI(components),
-    advanced: calculateAdvancedMPI(components)
-  };
-}
-
-// ============================================================================
-// MPI FACTORS CALCULATION
-// ============================================================================
-
-/**
- * Calculate amplitude factor based on ROM percentage
- * Returns value between 0 and 1
- */
-export function calculateAmplitudeFactor(romPercent: number): number {
-  if (romPercent >= 95) return 1.0;
-  if (romPercent >= 85) return 0.95;
-  if (romPercent >= 75) return 0.85;
-  if (romPercent >= 65) return 0.75;
-  return 0.6;
-}
-
-/**
- * Calculate regularity factor based on rep-to-rep consistency
- * Returns value between 0 and 1
- */
-export function calculateRegularityFactor(repVelocities: number[]): number {
-  if (repVelocities.length < 2) return 1.0;
-
-  const mean = repVelocities.reduce((a, b) => a + b, 0) / repVelocities.length;
-  const variance = repVelocities.reduce((sum, v) => sum + Math.pow(v - mean, 2), 0) / repVelocities.length;
-  const stdDev = Math.sqrt(variance);
-  const coefficientOfVariation = (stdDev / mean) * 100;
-
-  // Lower CV = higher consistency
-  if (coefficientOfVariation < 5) return 1.0;
-  if (coefficientOfVariation < 10) return 0.95;
-  if (coefficientOfVariation < 15) return 0.85;
-  if (coefficientOfVariation < 20) return 0.75;
-  return 0.6;
 }
 
 // ============================================================================
@@ -474,6 +380,95 @@ export async function calculateSessionSummary(
     console.error('Error calculating session summary:', error);
     return { success: false, error };
   }
+}
+
+/**
+ * Enregistre le Power Index d'une séance terminée.
+ *
+ * Seules les séries mesurées par le VRAI boîtier (source « ble ») sont prises en compte :
+ * les données du simulateur ne doivent jamais alimenter les records ni le classement.
+ * Met à jour : mpi_scores (déclenche le recalcul du profil MPI), mpi_session_summaries
+ * et mpi_exercise_benchmarks.
+ */
+export async function saveSessionMPI(
+  userId: string,
+  workoutHistoryId: string,
+  exercises: {
+    name: string;
+    sets: {
+      setNumber: number;
+      weight: number;
+      sensor?: { source: string; meanVelocity: number; romPercent: number; repVelocities: number[]; mpi: MPIScore | null };
+    }[];
+  }[],
+  bodyWeightKg: number | null
+): Promise<{ saved: number }> {
+  if (!bodyWeightKg || bodyWeightKg <= 0) return { saved: 0 };
+
+  const rows = exercises.flatMap((ex) =>
+    ex.sets
+      .filter((set) => set.sensor?.source === 'ble' && set.sensor.mpi && set.weight > 0)
+      .map((set) => ({
+        user_id: userId,
+        workout_history_id: workoutHistoryId,
+        exercise_name: ex.name,
+        set_number: set.setNumber,
+        load_kg: set.weight,
+        avg_concentric_velocity: set.sensor!.meanVelocity,
+        body_weight_kg: bodyWeightKg,
+        amplitude_factor: calculateAmplitudeFactor(set.sensor!.romPercent),
+        regularity_factor: calculateRegularityFactor(set.sensor!.repVelocities),
+        mpi_basic: set.sensor!.mpi!.basic,
+        mpi_advanced: set.sensor!.mpi!.advanced,
+        timestamp: new Date().toISOString(),
+      }))
+  );
+
+  if (rows.length === 0) return { saved: 0 };
+
+  const { error } = await supabase.from('mpi_scores').insert(rows);
+  if (error) {
+    console.error('Error saving session MPI:', error);
+    return { saved: 0 };
+  }
+
+  await calculateSessionSummary(userId, workoutHistoryId);
+
+  // Références par exercice (record, dernière valeur, tendance simple).
+  const byExercise = new Map<string, number[]>();
+  rows.forEach((r) => byExercise.set(r.exercise_name, [...(byExercise.get(r.exercise_name) ?? []), r.mpi_basic]));
+
+  for (const [exerciseName, values] of byExercise) {
+    const current = values.reduce((a, b) => a + b, 0) / values.length;
+    const { data: existing } = await supabase
+      .from('mpi_exercise_benchmarks')
+      .select('best_mpi, current_mpi, sessions_count')
+      .eq('user_id', userId)
+      .eq('exercise_name', exerciseName)
+      .maybeSingle();
+
+    const previous = existing?.current_mpi ?? null;
+    const best = Math.max(existing?.best_mpi ?? 0, ...values);
+    const trend = previous === null ? 'stable' : current > previous * 1.03 ? 'improving' : current < previous * 0.97 ? 'declining' : 'stable';
+
+    await supabase.from('mpi_exercise_benchmarks').upsert(
+      {
+        user_id: userId,
+        exercise_name: exerciseName,
+        current_mpi: Math.round(current * 1000) / 1000,
+        best_mpi: best,
+        best_mpi_date: best > (existing?.best_mpi ?? 0) ? new Date().toISOString() : undefined,
+        sessions_count: (existing?.sessions_count ?? 0) + 1,
+        trend_7days: trend,
+        stagnation_alert: await detectPlateau(userId, exerciseName),
+        deload_recommended: await shouldRecommendDeload(userId, exerciseName),
+        last_updated: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,exercise_name' }
+    );
+  }
+
+  return { saved: rows.length };
 }
 
 // ============================================================================

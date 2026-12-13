@@ -1,14 +1,14 @@
-import { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, ImageBackground, Dimensions } from 'react-native';
+import { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Calendar, ChevronDown, Clock, Activity, Dumbbell, Trash2 } from 'lucide-react-native';
+import { ChevronDown, Clock, Activity, Dumbbell, Trash2 } from 'lucide-react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
+import { heroGradient } from '@/constants/theme';
 import { useFocusEffect } from 'expo-router';
 import { getWorkoutHistory, WorkoutHistory, deleteHistoryEntry } from '../../components/WorkoutStorage';
 import { summarizeHistory, exerciseReps, exerciseSets } from '../../components/WorkoutMetrics';
 
-const { width } = Dimensions.get('window');
 
 // Périodes pour l'historique
 const timePeriods = ['Semaine', 'Mois', 'Année', 'Tout'];
@@ -149,15 +149,8 @@ export default function HistoryScreen() {
 
   return (
     <View style={styles.container}>
-      <ImageBackground
-        source={{ uri: 'https://i.imgur.com/HVGsPaw.jpg' }}
-        style={styles.backgroundImage}
-        resizeMode="cover"
-      >
-        <LinearGradient
-          colors={['rgba(0,0,0,0.3)', 'rgba(0,0,0,0.5)']}
-          style={styles.overlay}
-        />
+      {/* Dégradé aux couleurs MyRep à la place d'une photo externe (Pexels/Imgur) : plus de fond vide hors ligne ni de droits incertains. */}
+      <LinearGradient colors={heroGradient} style={styles.backgroundImage}>
 
         <SafeAreaView style={styles.safeArea}>
           <View style={styles.header}>
@@ -323,7 +316,7 @@ export default function HistoryScreen() {
         </View>
       </ScrollView>
         </SafeAreaView>
-      </ImageBackground>
+      </LinearGradient>
     </View>
   );
 }

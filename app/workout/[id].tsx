@@ -1,21 +1,24 @@
 import { useState, useEffect, useRef } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, Dimensions, TextInput, Keyboard, Modal, ImageBackground, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, TextInput, Keyboard, Modal, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, router } from 'expo-router';
-import { ArrowLeft, Play, Pause, SkipForward, ChevronRight, Clock, Dumbbell, X, CreditCard as Edit, Check, Zap, ArrowRight, Plus, TrendingDown, Repeat, Sparkles } from 'lucide-react-native';
-import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing, interpolateColor, withSpring } from 'react-native-reanimated';
-import { LinearGradient } from 'expo-linear-gradient';
+import { ArrowLeft, Play, Pause, SkipForward, ChevronRight, Clock, Dumbbell, Pencil as Edit, ArrowRight, Plus, Sparkles } from 'lucide-react-native';
+import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing, withSpring } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { getWorkoutById, Workout, Exercise, recordWorkoutCompletion, CompletedExerciseInput } from '../../components/WorkoutStorage';
-import { TechniqueType, getTechniqueByType } from '../../components/TrainingTechniques';
+import { TechniqueType } from '../../components/TrainingTechniques';
 import {
   getExerciseWithTechnique,
   getTotalSubExercises,
-  shouldRestAfterSubExercise,
   getRestTimeForTechnique,
   getTechniqueInfoText
 } from '../../components/TechniqueExecution';
-import { openAICoachingService, SeriesFeedback } from '../../components/OpenAICoachingService';
+import { openAICoachingService, SeriesFeedback, SeriesPerformance } from '../../components/OpenAICoachingService';
+import { DeviceManager, useDevice } from '../../components/device/DeviceManager';
+import type { RepEvent } from '../../components/device/protocol';
+import { analyzeSet, liveMetricsFrom } from '../../components/device/setAnalysis';
+import { saveSessionMPI } from '../../components/MPICalculationService';
+import SensorPanel from '../../components/session/SensorPanel';
 
 function RepCounter({
   currentReps,
@@ -44,18 +47,6 @@ function RepCounter({
   const progress = useSharedValue(0);
   const circleProgress = useSharedValue(0);
   const [feedback, setFeedback] = useState('');
-
-  const speedColors = {
-    slow: '#4A90E2',
-    normal: '#50C878',
-    fast: '#FF6B6B'
-  };
-
-  const speedLabels = {
-    slow: 'Lente',
-    normal: 'Normale',
-    fast: 'Rapide'
-  };
 
   const getQualityColor = (quality: number) => {
     if (quality >= 70) return '#4CD964';
@@ -96,20 +87,10 @@ function RepCounter({
     }
 
     setFeedback(getFeedbackMessage());
+  // Intentionnel : valeurs animées stables / exécution au montage ou à chaque changement listé.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentReps, totalReps, quality]);
 
-  const animatedStyle = useAnimatedStyle(() => {
-    return {
-      width: `${progress.value * 100}%`,
-      backgroundColor: interpolateColor(
-        progress.value,
-        [0, 0.5, 1],
-        ['#FF9500', '#5AC8FA', '#4CD964']
-      )
-    };
-  });
-
-  const technique = techniqueType ? getTechniqueByType(techniqueType) : null;
 
   return (
     <View style={styles.repCounterContainer}>
@@ -224,6 +205,8 @@ function RestTimer({
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
+  // Intentionnel : valeurs animées stables / exécution au montage ou à chaque changement listé.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -231,6 +214,8 @@ function RestTimer({
       duration: 1000,
       easing: Easing.linear,
     });
+  // Intentionnel : valeurs animées stables / exécution au montage ou à chaque changement listé.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeLeft]);
 
   const animatedStyle = useAnimatedStyle(() => {
@@ -418,6 +403,14 @@ export default function WorkoutScreen() {
   const [performed, setPerformed] = useState<CompletedExerciseInput[]>([]);
   const [isSaving, setIsSaving] = useState(false);
 
+  // --- Boîtier MyRep (réel ou simulateur) ---------------------------------
+  const device = useDevice();
+  const sensorSource = device.status === 'connected' ? device.device?.transport ?? null : null;
+  /** Répétitions mesurées par le capteur pour la série en cours. */
+  const [setEvents, setSetEvents] = useState<RepEvent[]>([]);
+  const setEventsRef = useRef<RepEvent[]>([]);
+  const [bodyWeightKg, setBodyWeightKg] = useState<number | null>(null);
+
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
@@ -489,10 +482,42 @@ export default function WorkoutScreen() {
     }
   }, [currentExerciseIndex, currentExercise]);
 
+  // Poids de corps : nécessaire au calcul du Power Index.
+  useEffect(() => {
+    openAICoachingService.getUserProfile().then(p => setBodyWeightKg(p?.weight_kg ?? null)).catch(() => {});
+  }, []);
+
+  const setIsLive = !isResting && !isPaused && !loading && !workoutComplete && !!currentExercise;
+
+  // Indique au boîtier le début et la fin de chaque série (il ne compte que pendant une série).
+  useEffect(() => {
+    if (!sensorSource || !setIsLive || !currentExercise) return;
+    DeviceManager.startSet({
+      exerciseName: currentExercise.name,
+      targetReps: currentExercise.reps,
+      loadKg: currentExercise.weight ?? 0,
+      tempo: currentExercise.tempo,
+    });
+    return () => {
+      DeviceManager.endSet();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sensorSource, setIsLive, currentExerciseIndex, currentSubExerciseIndex, currentSetIndex, currentDropIndex, currentMiniSetIndex]);
+
+  const clearSetEvents = () => {
+    setEventsRef.current = [];
+    setSetEvents([]);
+  };
+
   /** Enregistre une série effectuée (uniquement si au moins une répétition a été comptée). */
   const recordSet = (exerciseName: string, setNumber: number, reps: number, weight: number) => {
+    const events = setEventsRef.current;
+    clearSetEvents();
     if (reps <= 0) return;
-    const set = { setNumber, reps, weight: weight ?? 0, completedAt: new Date().toISOString() };
+    const sensor = sensorSource && events.length
+      ? analyzeSet(events, { loadKg: weight ?? 0, tempo: currentExercise?.tempo, bodyWeightKg, source: sensorSource }) ?? undefined
+      : undefined;
+    const set = { setNumber, reps, weight: weight ?? 0, completedAt: new Date().toISOString(), sensor };
     setPerformed(prev => {
       const index = prev.findIndex(e => e.name === exerciseName);
       if (index === -1) return [...prev, { name: exerciseName, sets: [set] }];
@@ -507,8 +532,13 @@ export default function WorkoutScreen() {
    * Tant que le boîtier MyRep n'est pas réellement connecté (BluetoothManager est
    * aujourd'hui une simulation), aucune mesure biomécanique n'est générée ici.
    */
-  const countRep = () => {
+  const countRep = (event?: RepEvent) => {
     if (isPaused || isResting || !currentExercise) return;
+
+    if (event) {
+      setEventsRef.current = [...setEventsRef.current, event];
+      setSetEvents(setEventsRef.current);
+    }
 
     const now = Date.now();
     if (lastRepTime !== null && currentReps > 0) {
@@ -525,6 +555,15 @@ export default function WorkoutScreen() {
       setCurrentReps(prev => Math.min(prev + 1, currentExercise.reps));
     }
   };
+
+  // Chaque rep détectée par le boîtier passe par le même comptage que le bouton manuel.
+  const countRepRef = useRef(countRep);
+  countRepRef.current = countRep;
+  useEffect(() => DeviceManager.onRep(event => countRepRef.current(event)), []);
+
+  const liveMetrics = sensorSource && setEvents.length
+    ? liveMetricsFrom(setEvents, currentExercise?.weight ?? 0, currentExercise?.tempo)
+    : null;
 
   const applyTechniqueWeightAdjustment = () => {
     if (!baseExercise) return;
@@ -558,15 +597,29 @@ export default function WorkoutScreen() {
   const moveToNextSet = async () => {
     if (!workout || !currentExercise || !baseExercise) return;
 
+    const sensor = sensorSource === 'ble' && setEventsRef.current.length
+      ? analyzeSet(setEventsRef.current, { loadKg: currentExercise.weight ?? 0, tempo: currentExercise.tempo, source: 'ble' })
+      : null;
     recordSet(currentExercise.name, currentSetIndex + 1, currentReps, currentExercise.weight);
 
-    // Seules des données réellement mesurées sont transmises à l'IA :
-    // plus de vitesse, puissance ou « triche » inventées.
-    const seriesPerformance = {
+    // Seules des données réellement mesurées par le boîtier sont transmises à l'IA
+    // (jamais celles du simulateur, pour ne pas fausser l'historique ni consommer de quota de test).
+    const seriesPerformance: SeriesPerformance = {
       exercise_name: currentExercise.name,
       weight_kg: currentExercise.weight ?? 0,
       reps: currentReps,
       set_number: currentSetIndex + 1,
+      ...(sensor ? {
+        velocity: sensor.meanVelocity,
+        rep_speed_avg: sensor.meanVelocity,
+        rep_speed_last: sensor.repVelocities[sensor.repVelocities.length - 1],
+        power: sensor.powerW,
+        quality: sensor.quality,
+        rom_percent: sensor.romPercent,
+        fatigue_index: sensor.velocityLossPercent,
+        bounce_flag: sensor.bounceReps > 0,
+        sway_flag: sensor.swayReps > 0,
+      } : {}),
     };
 
     openAICoachingService.getSeriesFeedback(seriesPerformance)
@@ -806,11 +859,17 @@ export default function WorkoutScreen() {
 
     try {
       setIsSaving(true);
-      await recordWorkoutCompletion(
+      const entry = await recordWorkoutCompletion(
         workout.name,
         Math.max(1, Math.round(elapsedTime / 60)),
         performed
       );
+      // Power Index : uniquement les séries mesurées par le vrai boîtier.
+      if (entry.userId) {
+        saveSessionMPI(entry.userId, entry.id, performed, bodyWeightKg).catch(error =>
+          console.warn('Power Index non enregistré :', error)
+        );
+      }
       return true;
     } catch (error) {
       console.error('Erreur lors de l\'enregistrement de la séance dans l\'historique:', error);
@@ -943,6 +1002,32 @@ export default function WorkoutScreen() {
               </View>
             </View>
 
+            {(() => {
+              const sensorSets = performed.flatMap(ex => ex.sets).filter(set => set.sensor);
+              if (sensorSets.length === 0) return null;
+              const avgOf = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+              const velocity = avgOf(sensorSets.map(set => set.sensor!.meanVelocity));
+              const quality = Math.round(avgOf(sensorSets.map(set => set.sensor!.quality)));
+              const mpiValues = sensorSets.map(set => set.sensor!.mpi?.basic).filter((v): v is number => v != null);
+              const simulated = sensorSets.some(set => set.sensor!.source === 'simulator');
+              return (
+                <View style={styles.sensorSummary}>
+                  <Text style={styles.sensorSummaryTitle}>
+                    Mesures du boîtier{simulated ? ' (simulateur)' : ''}
+                  </Text>
+                  <Text style={styles.sensorSummaryText}>
+                    Vitesse moyenne {velocity.toFixed(2)} m/s · Qualité {quality} %
+                    {mpiValues.length ? ` · MPI ${avgOf(mpiValues).toFixed(2)}` : ''}
+                  </Text>
+                  {simulated && (
+                    <Text style={styles.sensorSummaryNote}>
+                      Données de test : non prises en compte dans le Power Index.
+                    </Text>
+                  )}
+                </View>
+              );
+            })()}
+
             <TouchableOpacity
               style={styles.finishButton}
               onPress={finishWorkout}
@@ -992,6 +1077,7 @@ export default function WorkoutScreen() {
               nextWeightKg: currentFeedback.next_weight_kg
             } : undefined}
             onExtraSet={() => {
+              clearSetEvents();
               setIsResting(false);
               setIsTransitioningExercise(false);
               setCurrentReps(0);
@@ -1042,6 +1128,12 @@ export default function WorkoutScreen() {
               </View>
             </View>
 
+            <SensorPanel
+              tempo={currentExercise?.tempo}
+              lastRep={setEvents[setEvents.length - 1] ?? null}
+              setActive={setIsLive && !!sensorSource}
+            />
+
             <RepCounter
               currentReps={currentReps}
               totalReps={currentExercise?.reps || 0}
@@ -1050,17 +1142,19 @@ export default function WorkoutScreen() {
               onNextSet={manualMoveToNextSet}
               isManualMode={isManualMode}
               techniqueType={currentTechnique}
-              liveMetrics={null}
+              liveMetrics={liveMetrics}
             />
 
             <View style={styles.actionArea}>
               <TouchableOpacity
                 style={styles.repButton}
-                onPress={countRep}
+                onPress={() => countRep()}
                 accessibilityRole="button"
                 accessibilityLabel="Compter une répétition"
               >
-                <Text style={styles.repButtonText}>+1 répétition</Text>
+                <Text style={styles.repButtonText}>
+                  {sensorSource ? '+1 répétition (manuel)' : '+1 répétition'}
+                </Text>
               </TouchableOpacity>
 
               {isManualMode && (
@@ -1150,6 +1244,30 @@ export default function WorkoutScreen() {
 }
 
 const styles = StyleSheet.create({
+  sensorSummary: {
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 24,
+    width: '100%',
+  },
+  sensorSummaryTitle: {
+    fontFamily: 'Ibrand',
+    fontSize: 18,
+    color: '#fff',
+    marginBottom: 4,
+  },
+  sensorSummaryText: {
+    fontFamily: 'Inter-Medium',
+    fontSize: 14,
+    color: '#fff',
+  },
+  sensorSummaryNote: {
+    fontFamily: 'Inter-Regular',
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.75)',
+    marginTop: 6,
+  },
   container: {
     flex: 1,
     backgroundColor: '#F5F5F5',
@@ -1176,8 +1294,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   headerTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 18,
-    fontWeight: '700',
     color: '#333',
   },
   headerSubtitle: {
@@ -1510,8 +1628,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   restTimerTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 20,
-    fontWeight: '700',
     color: '#333',
     marginBottom: 8,
   },
@@ -1602,8 +1720,8 @@ const styles = StyleSheet.create({
     padding: 32,
   },
   completedTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 36,
-    fontWeight: '800',
     color: '#FFFFFF',
     marginBottom: 12,
     textAlign: 'center',
@@ -1663,8 +1781,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   weightModalTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 18,
-    fontWeight: 'bold',
     color: '#333',
     marginBottom: 20,
   },
@@ -1730,8 +1848,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   aiFeedbackTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 16,
-    fontWeight: '700',
     color: '#648564',
   },
   aiFeedbackSection: {

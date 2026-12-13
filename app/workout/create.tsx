@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Image, ActivityIndicator, Alert, Modal, FlatList, Switch } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Alert, Modal, FlatList, Switch } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, Plus, Calendar, Dumbbell, Trash2, Play, Search, X, ChevronRight, Zap } from 'lucide-react-native';
+import { ArrowLeft, Plus, Trash2, Search, X, ChevronRight, Zap } from 'lucide-react-native';
 import { router } from 'expo-router';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { Exercise, saveWorkout as saveWorkoutToStorage } from '../../components/WorkoutStorage';
-import { exercisesList, getExercisesByCategory } from '../../components/ExerciseData';
+import { getExercisesByCategory } from '../../components/ExerciseData';
 import { trainingTechniques, TechniqueType } from '../../components/TrainingTechniques';
 import TechniqueConfigModal from '../../components/TechniqueConfigModal';
 import { TechniqueParameters } from '../../components/WorkoutStorage';
@@ -112,6 +112,16 @@ export default function CreateWorkoutScreen() {
   };
 
   // Update exercise rest time
+  // Tempo cible (excentrique-pause-concentrique-pause) : mesuré par le boîtier pendant la séance.
+  const TEMPO_PRESETS: (string | null)[] = [null, '2-0-1-0', '3-0-1-0', '3-1-1-0', '4-0-1-0', '2-1-X-0'];
+  const cycleExerciseTempo = (exerciseId: string) => {
+    setExercises(exercises.map(ex => {
+      if (ex.id !== exerciseId) return ex;
+      const index = TEMPO_PRESETS.indexOf(ex.tempo ?? null);
+      return { ...ex, tempo: TEMPO_PRESETS[(index + 1) % TEMPO_PRESETS.length] };
+    }));
+  };
+
   const updateExerciseRestTime = (exerciseId: string, change: number) => {
     setExercises(exercises.map(ex =>
       ex.id === exerciseId
@@ -201,7 +211,7 @@ export default function CreateWorkoutScreen() {
         restTimeBetweenExercises
       };
       
-      const savedWorkout = await saveWorkoutToStorage(workoutData);
+      await saveWorkoutToStorage(workoutData);
 
       router.back();
     } catch (error) {
@@ -318,6 +328,17 @@ export default function CreateWorkoutScreen() {
               <Text style={styles.counterButtonText}>+</Text>
             </TouchableOpacity>
           </View>
+        </View>
+
+        <View style={styles.controlGroup}>
+          <Text style={styles.controlLabel}>Tempo</Text>
+          <TouchableOpacity
+            style={styles.weightButton}
+            onPress={() => cycleExerciseTempo(exercise.id)}
+            accessibilityLabel="Changer le tempo cible"
+          >
+            <Text style={styles.weightButtonText}>{exercise.tempo ?? 'Libre'}</Text>
+          </TouchableOpacity>
         </View>
       </View>
     </View>
@@ -691,8 +712,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   title: {
+    fontFamily: 'Ibrand',
     fontSize: 20,
-    fontWeight: 'bold',
     color: '#333',
   },
   placeholderView: {
@@ -714,8 +735,8 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   sectionTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 18,
-    fontWeight: '600',
     color: '#333',
     marginBottom: 15,
   },
@@ -900,8 +921,8 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   modalTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 20,
-    fontWeight: 'bold',
     color: '#333',
     flex: 1,
     textAlign: 'center',
@@ -971,8 +992,8 @@ const styles = StyleSheet.create({
     margin: 20,
   },
   weightModalTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 18,
-    fontWeight: 'bold',
     color: '#333',
     marginBottom: 20,
     textAlign: 'center',
@@ -1074,8 +1095,8 @@ const styles = StyleSheet.create({
     marginBottom: 15,
   },
   linkedExercisesTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 13,
-    fontWeight: '600',
     color: '#FF9500',
     marginBottom: 8,
   },

@@ -1,8 +1,8 @@
-import { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator } from 'react-native';
+import { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { TrendingUp, Award, Zap, Target, Activity, Users, ChevronRight, Flame, BarChart3 } from 'lucide-react-native';
-import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, router } from 'expo-router';
 import { getCurrentUser } from '../../components/SupabaseAuthService';
@@ -15,7 +15,6 @@ import {
   type MPIExerciseBenchmark
 } from '../../components/MPICalculationService';
 
-const { width } = Dimensions.get('window');
 
 export default function PowerIndexScreen() {
   const [loading, setLoading] = useState(true);

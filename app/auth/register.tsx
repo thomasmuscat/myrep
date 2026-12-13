@@ -11,7 +11,7 @@ export default function Register() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading] = useState(false);
 
   useEffect(() => {
     const checkAuthState = async () => {
@@ -190,11 +190,10 @@ const styles = StyleSheet.create({
     marginBottom: 30,
   },
   headerTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 28,
-    fontWeight: 'bold',
     color: '#333',
     marginBottom: 10,
-    fontFamily: 'Inter-Bold',
   },
   headerSubtitle: {
     fontSize: 16,

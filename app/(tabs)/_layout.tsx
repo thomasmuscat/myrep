@@ -1,6 +1,6 @@
 import { Redirect, Tabs } from 'expo-router';
-import { Chrome as Home, Dumbbell, History, User, Zap } from 'lucide-react-native';
-import { View, StyleSheet, Platform, Text } from 'react-native';
+import { House as Home, Dumbbell, History, User, Zap } from 'lucide-react-native';
+import { View, StyleSheet, Platform } from 'react-native';
 import { useMemo } from 'react';
 import Animated, { useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { useSession } from '@/hooks/useSession';

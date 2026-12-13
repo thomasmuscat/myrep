@@ -24,12 +24,12 @@ export interface UserProfile {
 
 export interface WorkoutSession {
   date: string;
-  exercises: Array<{
+  exercises: {
     name: string;
     sets: number;
     reps: number;
     weight: number;
-  }>;
+  }[];
   duration_minutes: number;
   total_volume: number;
 }

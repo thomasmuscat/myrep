@@ -4,10 +4,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { ArrowLeft, Plus, Minus, Check, X, ChevronRight, Info } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { Exercise } from '../../components/WorkoutStorage';
-import { exercisesList, getExercisesByCategory, ExerciseData } from '../../components/ExerciseData';
+import { exercisesList, ExerciseData } from '../../components/ExerciseData';
 import { 
   trainingTechniques, 
-  TechniqueType, 
   TrainingTechnique,
   createExerciseGroup,
   ExerciseGroup
@@ -543,8 +542,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   title: {
+    fontFamily: 'Ibrand',
     fontSize: 20,
-    fontWeight: 'bold',
     color: '#333',
   },
   placeholderView: {
@@ -570,8 +569,8 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   sectionTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 18,
-    fontWeight: '600',
     color: '#333',
     marginBottom: 15,
   },
@@ -764,8 +763,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   modalTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 20,
-    fontWeight: 'bold',
     color: '#333',
     flex: 1,
     textAlign: 'center',

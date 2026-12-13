@@ -126,6 +126,7 @@ export type Database = {
           technique_type?: string | null;
           technique_params?: Record<string, number> | null;
           linked_exercises?: unknown[] | null;
+          tempo?: string | null;
         };
         Insert: {
           id?: string;
@@ -140,6 +141,7 @@ export type Database = {
           technique_type?: string | null;
           technique_params?: Record<string, number> | null;
           linked_exercises?: unknown[] | null;
+          tempo?: string | null;
         };
         Update: {
           name?: string;
