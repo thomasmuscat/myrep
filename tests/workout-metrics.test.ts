@@ -4,7 +4,7 @@ import { summarizeHistory, maxDayStreak, currentWeekByDay, weeklyAverage } from 
 import type { WorkoutHistory } from '../components/WorkoutStorage';
 
 const entry = (date: string, exercises: WorkoutHistory['exercises'], duration = 30): WorkoutHistory => ({
-  id: date, workoutId: date, workoutName: 'Test', date, duration, totalVolume: null, exercises, category: 'general',
+  id: date, sourceWorkoutId: null, aiRecap: null, workoutId: date, workoutName: 'Test', date, duration, totalVolume: null, exercises, category: 'general',
 });
 
 const history = [

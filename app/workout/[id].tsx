@@ -5,7 +5,9 @@ import { useLocalSearchParams, router } from 'expo-router';
 import { ArrowLeft, Play, Pause, SkipForward, ChevronRight, Clock, Dumbbell, Pencil as Edit, ArrowRight, Plus, Sparkles } from 'lucide-react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing, withSpring } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
-import { getWorkoutById, Workout, Exercise, recordWorkoutCompletion, CompletedExerciseInput } from '../../components/WorkoutStorage';
+import { getWorkoutById, Workout, Exercise, recordWorkoutCompletion, CompletedExerciseInput, SessionRecap } from '../../components/WorkoutStorage';
+import { aiSubscriptionService, type AIFeature } from '../../components/AISubscriptionService';
+import RecapCard from '../../components/session/RecapCard';
 import { TechniqueType } from '../../components/TrainingTechniques';
 import {
   getExerciseWithTechnique,
@@ -13,7 +15,7 @@ import {
   getRestTimeForTechnique,
   getTechniqueInfoText
 } from '../../components/TechniqueExecution';
-import { openAICoachingService, SeriesFeedback, SeriesPerformance } from '../../components/OpenAICoachingService';
+import { coachService, SeriesFeedback, SeriesPerformance } from '../../components/CoachService';
 import { DeviceManager, useDevice } from '../../components/device/DeviceManager';
 import type { RepEvent } from '../../components/device/protocol';
 import { analyzeSet, liveMetricsFrom } from '../../components/device/setAnalysis';
@@ -181,7 +183,9 @@ function RestTimer({
     correction: string | null,
     adjustment: string | null,
     instruction: string,
-    nextWeightKg?: number | null
+    nextWeightKg?: number | null,
+    nextReps?: number | null,
+    restSeconds?: number | null
   }
 }) {
   const [timeLeft, setTimeLeft] = useState(duration);
@@ -258,7 +262,7 @@ function RestTimer({
         <View style={styles.aiFeedbackCard}>
           <View style={styles.aiFeedbackHeader}>
             <Sparkles size={18} color="#648564" />
-            <Text style={styles.aiFeedbackTitle}>Feedback IA</Text>
+            <Text style={styles.aiFeedbackTitle}>Coach IA</Text>
           </View>
 
           {aiFeedback.instruction && (
@@ -281,6 +285,15 @@ function RestTimer({
             </View>
           )}
 
+          {(aiFeedback.nextReps != null || aiFeedback.restSeconds != null) && (
+            <Text style={styles.aiFeedbackText}>
+              Série suivante :
+              {aiFeedback.nextReps != null ? ` ${aiFeedback.nextReps} répétitions` : ''}
+              {aiFeedback.nextReps != null && aiFeedback.restSeconds != null ? ' ·' : ''}
+              {aiFeedback.restSeconds != null ? ` repos ${aiFeedback.restSeconds} s` : ''}
+            </Text>
+          )}
+
           {/* La charge suggérée n'est plus appliquée automatiquement : l'utilisateur garde la main. */}
           {aiFeedback.nextWeightKg != null && aiFeedback.nextWeightKg !== currentExercise.weight && (
             <TouchableOpacity
@@ -288,7 +301,7 @@ function RestTimer({
               onPress={() => onWeightChange(aiFeedback.nextWeightKg as number)}
               accessibilityRole="button"
             >
-              <Text style={styles.weightValue}>Appliquer {aiFeedback.nextWeightKg} kg</Text>
+              <Text style={styles.weightValue}>Appliquer {String(aiFeedback.nextWeightKg).replace('.', ',')} kg</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -402,6 +415,13 @@ export default function WorkoutScreen() {
   /** Séries réellement effectuées, dans l'ordre de réalisation des exercices. */
   const [performed, setPerformed] = useState<CompletedExerciseInput[]>([]);
   const [isSaving, setIsSaving] = useState(false);
+  /** Fonctionnalités IA de la formule (null tant que non chargées : aucun appel IA). */
+  const [aiFeatures, setAiFeatures] = useState<Record<AIFeature, boolean> | null>(null);
+  /** Entrée d'historique créée à l'enregistrement (évite un double enregistrement). */
+  const [savedHistoryId, setSavedHistoryId] = useState<string | null>(null);
+  const [recap, setRecap] = useState<SessionRecap | null>(null);
+  const [recapLoading, setRecapLoading] = useState(false);
+  const [recapError, setRecapError] = useState<string | null>(null);
 
   // --- Boîtier MyRep (réel ou simulateur) ---------------------------------
   const device = useDevice();
@@ -484,9 +504,10 @@ export default function WorkoutScreen() {
     }
   }, [currentExerciseIndex, currentExercise]);
 
-  // Poids de corps : nécessaire au calcul du Power Index.
+  // Poids de corps (Power Index) et fonctionnalités IA de la formule.
   useEffect(() => {
-    openAICoachingService.getUserProfile().then(p => setBodyWeightKg(p?.weight_kg ?? null)).catch(() => {});
+    coachService.getUserProfile().then(p => setBodyWeightKg(p?.weight_kg ?? null)).catch(() => {});
+    aiSubscriptionService.getFeatures().then(setAiFeatures).catch(() => setAiFeatures(null));
   }, []);
 
   const setIsLive = !isResting && !isPaused && !loading && !workoutComplete && !!currentExercise;
@@ -613,6 +634,8 @@ export default function WorkoutScreen() {
       weight_kg: currentExercise.weight ?? 0,
       reps: currentReps,
       set_number: currentSetIndex + 1,
+      target_reps: currentExercise.reps || null,
+      tempo: currentExercise.tempo ?? null,
       ...(sensor ? {
         velocity: sensor.meanVelocity,
         rep_speed_avg: sensor.meanVelocity,
@@ -626,11 +649,31 @@ export default function WorkoutScreen() {
       } : {}),
     };
 
-    openAICoachingService.getSeriesFeedback(seriesPerformance)
-      .then(feedback => setCurrentFeedback(feedback))
-      .catch(error => {
-        console.error('Error getting AI feedback:', error);
-      });
+    // Conseil après chaque série : formule Premium uniquement.
+    setCurrentFeedback(null);
+    const setsRemaining = Math.max(0, baseExercise.sets - (currentSetIndex + 1));
+    const nextExerciseName = workout.exercises[currentExerciseIndex + 1]?.name ?? null;
+    // Pas de conseil après la toute dernière série : le récap de fin de séance prend le relais.
+    const isLastSet = setsRemaining === 0 && !nextExerciseName;
+    if (aiFeatures?.series_feedback && currentReps > 0 && !isLastSet) {
+      const previousSets = performed.find(e => e.name === currentExercise.name)?.sets ?? [];
+      coachService.getSeriesFeedback(seriesPerformance, {
+        next: {
+          sets_remaining: setsRemaining,
+          planned_weight_kg: currentExercise.weight ?? null,
+          planned_reps: currentExercise.reps || null,
+          planned_rest_seconds: currentExercise.restTime ?? null,
+          next_exercise: nextExerciseName,
+        },
+        previous_sets: previousSets.map(set => ({
+          reps: set.reps,
+          weight: set.weight,
+          velocity: set.sensor?.source === 'ble' ? set.sensor.meanVelocity : null,
+        })),
+      })
+        .then(feedback => setCurrentFeedback(feedback))
+        .catch(error => console.error('Conseil IA indisponible :', error));
+    }
 
     setCurrentReps(0);
     setLastRepTime(null);
@@ -856,25 +899,31 @@ export default function WorkoutScreen() {
     }, 100);
   };
 
-  /** Enregistre UNE entrée d'historique avec les séries réellement effectuées. */
-  const saveSession = async (): Promise<boolean> => {
+  /**
+   * Enregistre UNE entrée d'historique avec les séries réellement effectuées.
+   * Renvoie l'identifiant de l'entrée (null si rien à enregistrer), ou false en cas d'échec.
+   */
+  const saveSession = async (): Promise<string | null | false> => {
     if (!workout) return false;
-    if (performed.length === 0) return true;
+    if (savedHistoryId) return savedHistoryId;
+    if (performed.length === 0) return null;
 
     try {
       setIsSaving(true);
       const entry = await recordWorkoutCompletion(
         workout.name,
         Math.max(1, Math.round(elapsedTime / 60)),
-        performed
+        performed,
+        workout.id
       );
+      setSavedHistoryId(entry.id);
       // Power Index : uniquement les séries mesurées par le vrai boîtier.
       if (entry.userId) {
         saveSessionMPI(entry.userId, entry.id, performed, bodyWeightKg).catch(error =>
           console.warn('Power Index non enregistré :', error)
         );
       }
-      return true;
+      return entry.id;
     } catch (error) {
       console.error('Erreur lors de l\'enregistrement de la séance dans l\'historique:', error);
       return false;
@@ -883,17 +932,38 @@ export default function WorkoutScreen() {
     }
   };
 
-  const finishWorkout = async () => {
+  /** Demande le récap IA de la séance enregistrée (formules Coach et Premium). */
+  const loadRecap = async (historyId: string) => {
+    setRecapLoading(true);
+    setRecapError(null);
+    try {
+      setRecap(await coachService.getSessionRecap(historyId));
+    } catch (error) {
+      setRecapError(error instanceof Error ? error.message : 'Récap indisponible pour le moment.');
+    } finally {
+      setRecapLoading(false);
+    }
+  };
+
+  /**
+   * Enregistre la séance. Avec `withRecap`, si la formule inclut le récap, l'écran de fin
+   * reste affiché pour présenter le récap IA ; sinon on quitte la séance.
+   */
+  const finishWorkout = async (withRecap = true) => {
     const saved = await saveSession();
-    if (!saved) {
+    if (saved === false) {
       Alert.alert(
         'Enregistrement impossible',
         'La séance n\'a pas pu être enregistrée. Vérifiez votre connexion et réessayez.',
         [
-          { text: 'Réessayer', onPress: finishWorkout },
+          { text: 'Réessayer', onPress: () => finishWorkout(withRecap) },
           { text: 'Quitter sans enregistrer', style: 'destructive', onPress: leaveSession },
         ]
       );
+      return;
+    }
+    if (withRecap && saved && aiFeatures?.session_recap && workoutComplete) {
+      loadRecap(saved);
       return;
     }
     leaveSession();
@@ -917,7 +987,7 @@ export default function WorkoutScreen() {
       'Voulez-vous enregistrer les séries déjà effectuées ?',
       [
         { text: 'Annuler', style: 'cancel' },
-        { text: 'Enregistrer et quitter', onPress: finishWorkout },
+        { text: 'Enregistrer et quitter', onPress: () => finishWorkout(false) },
         { text: 'Quitter sans enregistrer', style: 'destructive', onPress: leaveSession },
       ]
     );
@@ -977,8 +1047,8 @@ export default function WorkoutScreen() {
   if (workoutComplete) {
     return (
       <SafeAreaView style={styles.container}>
-        <View style={styles.completedContainer}>
-          <View style={styles.completedOverlay}>
+        <ScrollView style={styles.completedContainer} contentContainerStyle={styles.completedOverlay}>
+          <View style={styles.completedInner}>
             <Text style={styles.completedTitle}>Séance terminée !</Text>
             <Text style={styles.completedSubtitle}>Félicitations pour votre effort</Text>
 
@@ -1032,17 +1102,32 @@ export default function WorkoutScreen() {
               );
             })()}
 
+            {(recap || recapLoading || recapError) && (
+              <RecapCard
+                recap={recap}
+                loading={recapLoading}
+                error={recapError}
+                onRetry={savedHistoryId ? () => loadRecap(savedHistoryId) : undefined}
+              />
+            )}
+
             <TouchableOpacity
               style={styles.finishButton}
-              onPress={finishWorkout}
-              disabled={isSaving}
+              onPress={savedHistoryId ? leaveSession : () => finishWorkout(true)}
+              disabled={isSaving || recapLoading}
             >
               {isSaving
                 ? <ActivityIndicator color="#648564" />
-                : <Text style={styles.finishButtonText}>Terminer</Text>}
+                : (
+                  <Text style={styles.finishButtonText}>
+                    {savedHistoryId
+                      ? 'Fermer'
+                      : aiFeatures?.session_recap ? 'Enregistrer et voir mon récap' : 'Terminer'}
+                  </Text>
+                )}
             </TouchableOpacity>
           </View>
-        </View>
+        </ScrollView>
       </SafeAreaView>
     );
   }
@@ -1078,7 +1163,9 @@ export default function WorkoutScreen() {
               correction: currentFeedback.correction,
               adjustment: currentFeedback.adjustment,
               instruction: currentFeedback.instruction,
-              nextWeightKg: currentFeedback.next_weight_kg
+              nextWeightKg: currentFeedback.next_weight_kg,
+              nextReps: currentFeedback.next_reps,
+              restSeconds: currentFeedback.instruction ? currentFeedback.rest_seconds : null
             } : undefined}
             onExtraSet={() => {
               clearSetEvents();
@@ -1718,10 +1805,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#648564',
   },
   completedOverlay: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
-    alignItems: 'center',
     padding: 32,
+  },
+  completedInner: {
+    alignItems: 'center',
+    width: '100%',
   },
   completedTitle: {
     fontFamily: 'Ibrand',

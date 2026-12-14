@@ -54,7 +54,7 @@ npm run check   # TypeScript + ESLint + tests
 | `components/` | Accès aux données (séances, historique, profil, IA, Power Index), composants |
 | `constants/theme.ts` | Couleurs et polices de l'application (Ibrand pour logo et titres, Inter pour le texte) |
 | `supabase/migrations/` | Schéma de la base (à appliquer dans l'ordre) |
-| `supabase/functions/` | Edge Functions IA (`series-feedback`, `build-session`) |
+| `supabase/functions/` | Edge Functions IA sur Claude (`series-feedback`, `session-recap`, `build-session`) ; `_shared/coachGuide.ts` = guide de coaching du coach IA |
 | `firmware/` | Firmware de référence du boîtier (ESP32, NimBLE) |
 | `tests/` | Tests du protocole, du simulateur et des statistiques |
 | `docs/` | Protocole BLE ; `archive-bolt/` = notes de génération d'origine |
@@ -62,7 +62,15 @@ npm run check   # TypeScript + ESLint + tests
 ## Supabase
 
 - Projet : `myrep` (région Paris), déjà configuré dans `constants/supabase.ts` (aucun `.env` à créer). Le schéma complet = les fichiers de `supabase/migrations/`, dans l'ordre.
-- Fonctions IA : `series-feedback` (modèle `gpt-6-luna`) et `build-session` (modèle `gpt-6.2-sol`),
-  modifiables sans toucher au code via les secrets `OPENAI_MODEL_FEEDBACK` / `OPENAI_MODEL_SESSION`.
-- Secret obligatoire : `OPENAI_API_KEY` (Supabase › Edge Functions › Secrets). Jamais dans l'app.
+- Coach IA : Claude (Anthropic), appelé uniquement par les Edge Functions :
+  - `series-feedback` : conseil après chaque série (formule **Premium**, modèle `claude-haiku-5-5`) ;
+  - `session-recap` : récap de fin de séance, conservé dans l'historique (formules **Coach** et **Premium**, `claude-sonnet-5-5`) ;
+  - `build-session` : conversation avec le coach et création de programmes sur plusieurs semaines,
+    enregistrés directement dans « Mes séances » (formules **Coach** et **Premium**, `claude-sonnet-5-5`).
+  Modèles modifiables sans toucher au code via les secrets `CLAUDE_MODEL_FEEDBACK`, `CLAUDE_MODEL_RECAP`, `CLAUDE_MODEL_COACH`.
+- Le savoir du coach est dans `supabase/functions/_shared/coachGuide.ts` (méthodes, périodisation, vitesse,
+  sécurité). Il est mis en cache par l'API : le modifier puis redéployer les trois fonctions.
+- Formules (table `ai_subscription_plans`) : Gratuit (sans IA), Coach (60 utilisations/mois), Premium (3 000/mois).
+  Les prix sont provisoires ; le paiement n'est pas encore branché.
+- Secret obligatoire : `ANTHROPIC_API_KEY` (Supabase › Edge Functions › Secrets), créée sur platform.claude.com. Jamais dans l'app.
 - Authentication › URL Configuration › Redirect URLs : `myrep://auth/reset-password`.

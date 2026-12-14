@@ -1,15 +1,16 @@
 /**
- * Coaching IA.
+ * Coach IA (Claude, d'Anthropic).
  *
- * SÉCURITÉ : l'application n'appelle plus jamais OpenAI directement.
- * Auparavant la clé était lue depuis `EXPO_PUBLIC_OPENAI_API_KEY`, donc embarquée
- * en clair dans le bundle JavaScript (et visible par n'importe qui sur la version web).
- * Tous les appels passent désormais par les Edge Functions Supabase
- * `series-feedback` et `build-session`, qui détiennent la clé côté serveur,
- * vérifient l'abonnement et décomptent le quota.
+ * L'application n'appelle jamais l'IA directement : tout passe par les Edge Functions
+ * Supabase, qui détiennent la clé, vérifient la formule de l'utilisateur et son quota.
+ *   - series-feedback : conseil après chaque série (formule Premium)
+ *   - session-recap   : récap de fin de séance (formules Coach et Premium)
+ *   - build-session   : conversation avec le coach et création de programmes (Coach et Premium)
  */
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from './SupabaseClient';
+import type { CoachProgram } from './programPlan';
+import type { SessionRecap } from './WorkoutStorage';
 
 export interface UserProfile {
   age: number | null;
@@ -22,32 +23,20 @@ export interface UserProfile {
   available_equipment?: string[];
 }
 
-export interface WorkoutSession {
-  date: string;
-  exercises: {
-    name: string;
-    sets: number;
-    reps: number;
-    weight: number;
-  }[];
-  duration_minutes: number;
-  total_volume: number;
-}
-
 export interface SeriesPerformance {
   exercise_name: string;
   weight_kg: number;
   reps: number;
   set_number: number;
+  target_reps?: number | null;
+  tempo?: string | null;
   // Les champs suivants ne doivent être renseignés QUE s'ils proviennent d'un capteur réel.
   rep_speed_avg?: number;
   rep_speed_last?: number;
   rom_percent?: number;
   fatigue_index?: number;
-  form_score?: number;
   bounce_flag?: boolean;
   sway_flag?: boolean;
-  cheat_flag?: boolean;
   velocity?: number;
   power?: number;
   quality?: number;
@@ -62,34 +51,26 @@ export interface SeriesFeedback {
   rest_seconds: number;
 }
 
-export interface BuildSessionConstraints {
-  available_time_min: number;
-  equipment: string[];
-  priority?: string[];
-  avoid?: string[];
-}
-
-export interface GeneratedExercise {
-  name: string;
-  sets: number;
-  reps: number | string;
-  weight_kg: number;
-  rpe: number;
-  tempo: string;
-  rest_seconds: number;
-  notes: string;
-}
-
-export interface GeneratedSession {
-  session_name: string;
-  estimated_duration_min: number;
-  warmup: {
-    duration_min: number;
-    exercises: string[];
+/** Contexte de la séance envoyé avec une série, pour que le conseil porte sur la suite. */
+export interface SeriesContext {
+  next: {
+    sets_remaining: number;
+    planned_weight_kg: number | null;
+    planned_reps: number | null;
+    planned_rest_seconds: number | null;
+    next_exercise?: string | null;
   };
-  main_exercises: GeneratedExercise[];
-  progression_plan: string;
-  coaching_notes: string;
+  previous_sets: { reps: number; weight: number; velocity?: number | null }[];
+}
+
+export interface CoachMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface CoachReply {
+  reply: string;
+  program: CoachProgram | null;
 }
 
 /** Les niveaux saisis à l'inscription sont en français ; l'IA et la base attendent l'anglais. */
@@ -133,7 +114,7 @@ const readFunctionError = async (error: unknown): Promise<Record<string, any> | 
   return null;
 };
 
-class OpenAICoachingService {
+class CoachService {
   /**
    * Profil réellement saisi par l'utilisateur (table `profiles`), complété par
    * `user_profiles_extended` si elle contient des informations.
@@ -163,90 +144,54 @@ class OpenAICoachingService {
         available_equipment: extended?.available_equipment ?? undefined,
       };
     } catch (error) {
-      console.error('[Coaching] getUserProfile', error);
+      console.error('[Coach] getUserProfile', error);
       return null;
     }
   }
 
-  async getWorkoutHistory(limit: number = 8): Promise<WorkoutSession[]> {
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const userId = session?.user.id;
-      if (!userId) return [];
-
-      const { data, error } = await supabase
-        .from('workout_history')
-        .select('workout_date, exercises, duration_minutes, total_volume')
-        .eq('user_id', userId)
-        .order('workout_date', { ascending: false })
-        .limit(limit);
-
-      if (error || !data) return [];
-
-      return data.map(row => ({
-        date: new Date(row.workout_date).toISOString().split('T')[0],
-        exercises: (Array.isArray(row.exercises) ? row.exercises : []) as WorkoutSession['exercises'],
-        duration_minutes: row.duration_minutes || 0,
-        total_volume: Number(row.total_volume) || 0,
-      }));
-    } catch (error) {
-      console.error('[Coaching] getWorkoutHistory', error);
-      return [];
-    }
-  }
-
   /**
-   * Retour IA après une série. Ne lève jamais d'exception : en cas d'indisponibilité,
-   * renvoie un retour neutre (instruction vide) pour ne pas gêner la séance.
+   * Conseil après une série (formule Premium). Ne lève jamais d'exception : en cas
+   * d'indisponibilité, renvoie un retour neutre (instruction vide) pour ne pas gêner la séance.
    */
-  async getSeriesFeedback(performance: SeriesPerformance): Promise<SeriesFeedback> {
+  async getSeriesFeedback(performance: SeriesPerformance, context?: SeriesContext): Promise<SeriesFeedback> {
     try {
-      const [user, history] = await Promise.all([this.getUserProfile(), this.getWorkoutHistory(3)]);
-      if (!user) return NEUTRAL_FEEDBACK;
-
       const { data, error } = await supabase.functions.invoke<SeriesFeedback>('series-feedback', {
-        body: {
-          type: 'SERIES_FEEDBACK',
-          user,
-          history: { last_sessions: history },
-          live: performance,
-        },
+        body: { live: performance, ...(context ?? {}) },
       });
-
       if (error) {
-        const body = await readFunctionError(error);
-        // 403 (fonction non incluse) / 429 (quota atteint) : on relaie le message du serveur.
-        if (body?.instruction) return { ...NEUTRAL_FEEDBACK, instruction: String(body.instruction) };
-        console.warn('[Coaching] series-feedback indisponible', error.message);
+        console.warn('[Coach] series-feedback indisponible', (await readFunctionError(error))?.message ?? error.message);
         return NEUTRAL_FEEDBACK;
       }
-
       return { ...NEUTRAL_FEEDBACK, ...(data ?? {}) };
     } catch (error) {
-      console.error('[Coaching] getSeriesFeedback', error);
+      console.error('[Coach] getSeriesFeedback', error);
       return NEUTRAL_FEEDBACK;
     }
   }
 
-  async buildSession(constraints: BuildSessionConstraints): Promise<GeneratedSession | null> {
-    const [user, history] = await Promise.all([this.getUserProfile(), this.getWorkoutHistory(8)]);
-    if (!user) throw new Error('Profil utilisateur introuvable');
-
-    const { data, error } = await supabase.functions.invoke<GeneratedSession>('build-session', {
-      body: {
-        type: 'BUILD_SESSION',
-        user,
-        history: { last_sessions: history },
-        constraints,
-      },
+  /** Récap de fin de séance (formules Coach et Premium). Lève une erreur au message lisible. */
+  async getSessionRecap(historyId: string): Promise<SessionRecap> {
+    const { data, error } = await supabase.functions.invoke<SessionRecap>('session-recap', {
+      body: { history_id: historyId },
     });
-
     if (error) {
       const body = await readFunctionError(error);
-      throw new Error(body?.message || body?.error || error.message || 'Génération de séance indisponible');
+      throw new Error(body?.message || 'Récap indisponible pour le moment.');
     }
+    if (!data) throw new Error('Récap indisponible pour le moment.');
+    return data;
+  }
 
-    return data ?? null;
+  /** Conversation avec le coach IA ; renvoie sa réponse et, s'il en a créé un, le programme. */
+  async chat(messages: CoachMessage[]): Promise<CoachReply> {
+    const { data, error } = await supabase.functions.invoke<CoachReply>('build-session', {
+      body: { messages: messages.slice(-12) },
+    });
+    if (error) {
+      const body = await readFunctionError(error);
+      throw new Error(body?.message || 'Le coach IA est indisponible pour le moment.');
+    }
+    return { reply: data?.reply ?? '', program: data?.program ?? null };
   }
 
   async saveUserProfile(profile: Partial<UserProfile>): Promise<boolean> {
@@ -266,10 +211,10 @@ class OpenAICoachingService {
 
       return !error;
     } catch (error) {
-      console.error('[Coaching] saveUserProfile', error);
+      console.error('[Coach] saveUserProfile', error);
       return false;
     }
   }
 }
 
-export const openAICoachingService = new OpenAICoachingService();
+export const coachService = new CoachService();

@@ -124,7 +124,7 @@ export default function ProfileScreen() {
 
     // Aucun paiement n'est encore intégré (ni App Store / Google Play, ni Stripe) :
     // l'ancien code activait Pro ou Premium gratuitement, sans transaction.
-    if (plan && plan.price_monthly > 0) {
+    if (plan && Number(plan.price_monthly) > 0) {
       Alert.alert(
         `${plan.display_name} — bientôt disponible`,
         'Le paiement des abonnements sera disponible prochainement. Vous conservez en attendant l\'accès gratuit.'
@@ -622,7 +622,10 @@ export default function ProfileScreen() {
               <View style={styles.currentPlanBanner}>
                 <Sparkles size={20} color="#FF9500" />
                 <Text style={styles.currentPlanText}>
-                  {currentSubscription.plan?.display_name} - {remainingCalls} analyses restantes ce mois
+                  {currentSubscription.plan?.display_name}
+                  {(currentSubscription.plan?.max_ai_calls_per_month ?? 0) > 0
+                    ? ` — ${remainingCalls} utilisations de l'IA restantes ce mois`
+                    : ' — sans coach IA'}
                 </Text>
               </View>
             )}
@@ -648,7 +651,9 @@ export default function ProfileScreen() {
                   </View>
 
                   <Text style={styles.planPrice}>
-                    {plan.price_monthly === 0 ? 'Gratuit' : `${plan.price_monthly}€/mois`}
+                    {Number(plan.price_monthly) === 0
+                      ? 'Gratuit'
+                      : `${Number(plan.price_monthly).toFixed(2).replace('.', ',')} €/mois`}
                   </Text>
 
                   <Text style={styles.planDescription}>{plan.description}</Text>
@@ -662,13 +667,13 @@ export default function ProfileScreen() {
                     ))}
                   </View>
 
-                  <View style={styles.planLimits}>
-                    <Text style={styles.planLimitText}>
-                      {plan.max_ai_calls_per_month === 999999
-                        ? 'Analyses IA illimitées'
-                        : `${plan.max_ai_calls_per_month} analyses IA/mois`}
-                    </Text>
-                  </View>
+                  {plan.max_ai_calls_per_month > 0 && (
+                    <View style={styles.planLimits}>
+                      <Text style={styles.planLimitText}>
+                        Jusqu'à {plan.max_ai_calls_per_month} utilisations de l'IA par mois
+                      </Text>
+                    </View>
+                  )}
                 </TouchableOpacity>
               ))}
             </ScrollView>

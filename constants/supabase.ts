@@ -6,7 +6,7 @@
  * règles de sécurité (RLS) de la base. Elles évitent d'avoir à créer un fichier .env.
  * Un fichier .env reste possible pour pointer vers un autre projet (voir .env.example).
  *
- * Ne JAMAIS mettre ici une clé secrète (sb_secret_…, service_role, clé OpenAI).
+ * Ne JAMAIS mettre ici une clé secrète (sb_secret_…, service_role, clé Anthropic / Claude).
  */
 export const SUPABASE_URL = 'https://oedadixxsqpaumtocplw.supabase.co';
 export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_hVkaCtg2d2V379rC_OT6JQ_2xt7KPJu';
