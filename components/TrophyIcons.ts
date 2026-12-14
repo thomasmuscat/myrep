@@ -21,10 +21,3 @@ export enum TrophyTier {
   GOLD = 'Gold',
   PLATINUM = 'Platinum'
 }
-
-/**
- * Les icônes étaient auparavant des images Flaticon chargées depuis Internet.
- * Elles sont désormais dessinées localement par components/TrophyBadge.tsx.
- * Conservé pour la compatibilité des trophées déjà stockés sur l'appareil.
- */
-export const getTrophyIconUrl = (_category: TrophyCategory, _tier: TrophyTier): string => '';

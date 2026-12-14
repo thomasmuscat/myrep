@@ -60,8 +60,7 @@ export default function CreateWorkoutScreen() {
       sets: 3,
       reps: 10,
       weight: 0,
-      restTime: 60,
-      imageUrl: exerciseData.imageUrl
+      restTime: 60
     };
     setExercises([...exercises, newExercise]);
   };

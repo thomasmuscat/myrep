@@ -13,7 +13,7 @@ les répétitions et mesure vitesse, amplitude et tempo.
 2. Sur l'ordinateur :
 
 ```bash
-cp .env.example .env        # renseigner l'URL et la clé anon Supabase
+cp .env.example .env        # renseigner l'URL et la clé « publishable » Supabase
 npm install
 npm start                   # ouvre directement en mode Expo Go
 ```
@@ -61,13 +61,10 @@ npm run check   # TypeScript + ESLint + tests
 | `tests/` | Tests du protocole, du simulateur et des statistiques |
 | `docs/` | Protocole BLE ; `archive-bolt/` = notes de génération d'origine |
 
-## Déploiement Supabase
+## Supabase
 
-```bash
-supabase db push                                   # applique les migrations
-supabase secrets set OPENAI_API_KEY=...            # jamais dans l'app
-supabase functions deploy series-feedback build-session
-```
-
-Puis ajouter `myrep://auth/reset-password` (et l'URL web `…/auth/reset-password`) dans
-Authentication › URL Configuration › Redirect URLs.
+- Projet : `myrep` (région Paris). Le schéma complet = les fichiers de `supabase/migrations/`, dans l'ordre.
+- Fonctions IA : `series-feedback` (modèle `gpt-6-luna`) et `build-session` (modèle `gpt-6.2-sol`),
+  modifiables sans toucher au code via les secrets `OPENAI_MODEL_FEEDBACK` / `OPENAI_MODEL_SESSION`.
+- Secret obligatoire : `OPENAI_API_KEY` (Supabase › Edge Functions › Secrets). Jamais dans l'app.
+- Authentication › URL Configuration › Redirect URLs : `myrep://auth/reset-password`.

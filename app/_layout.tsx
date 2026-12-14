@@ -3,13 +3,11 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Font from 'expo-font';
-import { useFrameworkReady } from '@/hooks/useFrameworkReady';
 import { DeviceManager } from '@/components/device/DeviceManager';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
-  useFrameworkReady();
 
   const [appIsReady, setAppIsReady] = useState(false);
 

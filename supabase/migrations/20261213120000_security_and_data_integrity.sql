@@ -25,7 +25,7 @@
     décembre 2027 étaient considérés identiques).
 
   ## 3. Nouvelles colonnes (nullable, avec valeur par défaut — aucun impact sur l'existant)
-  - `exercises.weight_kg`, `technique_type`, `technique_params`, `linked_exercises` :
+  - `exercises.weight_kg`, `technique_type`, `technique_params`, `linked_exercises`, `tempo` :
     la charge et la technique saisies à la création d'une séance étaient jusqu'ici perdues
     (colonnes absentes) et la séance affichait « undefined kg ».
 
@@ -123,6 +123,8 @@ ALTER TABLE exercises ADD COLUMN IF NOT EXISTS weight_kg numeric(6,2) DEFAULT 0;
 ALTER TABLE exercises ADD COLUMN IF NOT EXISTS technique_type text;
 ALTER TABLE exercises ADD COLUMN IF NOT EXISTS technique_params jsonb;
 ALTER TABLE exercises ADD COLUMN IF NOT EXISTS linked_exercises jsonb;
+-- Tempo cible « excentrique-pause-concentrique-pause », ex. « 3-1-1-0 ».
+ALTER TABLE exercises ADD COLUMN IF NOT EXISTS tempo text;
 
 -- ---------------------------------------------------------------------------
 -- 5. Création automatique du profil et de l'abonnement gratuit

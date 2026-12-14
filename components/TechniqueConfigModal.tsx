@@ -61,8 +61,7 @@ export default function TechniqueConfigModal({
       sets: currentExercise.sets,
       reps: currentExercise.reps,
       weight: 0,
-      restTime: 0,
-      imageUrl: exerciseData.imageUrl
+      restTime: 0
     };
     setLinkedExercises([...linkedExercises, newExercise]);
     setShowExerciseSelector(false);

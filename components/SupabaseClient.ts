@@ -1,13 +1,18 @@
-import 'react-native-url-polyfill/auto';
 import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
+// Clé « publishable » (sb_publishable_…) : remplace l'ancienne clé « anon », que Supabase
+// retire progressivement. L'ancienne variable reste acceptée pour ne rien casser.
+const supabaseKey =
+  process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error('Missing Supabase environment variables');
+if (!supabaseUrl || !supabaseKey) {
+  throw new Error(
+    'Configuration Supabase manquante : créez le fichier .env à partir de .env.example ' +
+      '(EXPO_PUBLIC_SUPABASE_URL et EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY), puis relancez « npm start ».'
+  );
 }
 
 // Sur iOS/Android il n'existe pas de localStorage : sans `storage` explicite,
@@ -15,7 +20,7 @@ if (!supabaseUrl || !supabaseAnonKey) {
 // chaque relance de l'application. Sur le web, le localStorage par défaut suffit.
 const isWeb = Platform.OS === 'web';
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
     storage: isWeb ? undefined : AsyncStorage,
     autoRefreshToken: true,

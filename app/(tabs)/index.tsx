@@ -8,7 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { colors, fonts, heroGradient, radius } from '@/constants/theme';
 import { getCurrentUser } from '../../components/SupabaseAuthService';
 import { getProfile } from '../../components/SupabaseProfileService';
-import { getRecentTrophies, RecentTrophy, checkAndUpdateTrophies } from '../../components/TrophySystem';
+import { getRecentTrophies, RecentTrophy } from '../../components/TrophySystem';
 import TrophyBadge from '../../components/TrophyBadge';
 import * as WorkoutStorage from '../../components/WorkoutStorage';
 import { summarizeHistory, weeklyAverage, currentWeekByDay } from '../../components/WorkoutMetrics';
@@ -69,7 +69,6 @@ export default function HomeScreen() {
       setLoading(true);
       
       // Vérifier et mettre à jour les trophées
-      await checkAndUpdateTrophies();
       
       // Charger les séances (modèles)
       const allWorkouts = await WorkoutStorage.getAllWorkouts();

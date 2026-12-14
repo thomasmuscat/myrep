@@ -7,7 +7,7 @@ import { router, useFocusEffect } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { getCurrentUser, signOut } from '../../components/SupabaseAuthService';
 import { getProfile } from '../../components/SupabaseProfileService';
-import { getUserTrophies, getUnlockedTrophies, Trophy as TrophyType, checkAndUpdateTrophies } from '../../components/TrophySystem';
+import { getUserTrophies, Trophy as TrophyType } from '../../components/TrophySystem';
 import { TrophyCategory, TrophyTier } from '../../components/TrophyIcons';
 import TrophyBadge from '../../components/TrophyBadge';
 import { aiSubscriptionService, AISubscriptionPlan, UserAISubscription } from '../../components/AISubscriptionService';
@@ -85,16 +85,10 @@ export default function ProfileScreen() {
   // Charger les trophées de l'utilisateur
   const loadTrophies = useCallback(async () => {
     try {
-      // Vérifier et mettre à jour les trophées
-      await checkAndUpdateTrophies();
-      
-      // Récupérer tous les trophées
+      // Une seule lecture de l'historique : les trophées en sont déduits.
       const allTrophies = await getUserTrophies();
       setTrophies(allTrophies);
-      
-      // Récupérer les trophées débloqués
-      const unlocked = await getUnlockedTrophies();
-      setUnlockedTrophies(unlocked);
+      setUnlockedTrophies(allTrophies.filter(t => t.isUnlocked));
     } catch (error) {
       console.error('Erreur lors du chargement des trophées:', error);
     }
@@ -138,26 +132,11 @@ export default function ProfileScreen() {
       return;
     }
 
-    Alert.alert(
-      'Changer d\'abonnement',
-      `Voulez-vous passer à l'abonnement ${planName} ?`,
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Confirmer',
-          onPress: async () => {
-            const success = await aiSubscriptionService.switchPlan(planName);
-            if (success) {
-              Alert.alert('Succès', 'Votre abonnement a été mis à jour !');
-              await loadSubscriptionData();
-              setShowSubscriptionModal(false);
-            } else {
-              Alert.alert('Erreur', 'Impossible de changer d\'abonnement');
-            }
-          }
-        }
-      ]
-    );
+    if (plan && plan.id === currentSubscription?.plan_id) {
+      Alert.alert(plan.display_name, 'C\'est déjà votre offre actuelle.');
+      return;
+    }
+    Alert.alert('Abonnement', 'Le changement d\'offre sera possible dès que le paiement sera intégré.');
   };
   
   // Données par défaut si aucun profil n'est trouvé

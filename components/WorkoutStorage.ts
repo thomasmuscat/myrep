@@ -38,7 +38,6 @@ export interface Exercise {
   notes?: string | null;
   /** Tempo cible « excentrique-pause-concentrique-pause », ex. « 3-1-1-0 ». */
   tempo?: string | null;
-  imageUrl?: string;
   techniqueType?: TechniqueType;
   techniqueParams?: TechniqueParameters;
   linkedExercises?: Exercise[];
@@ -157,10 +156,6 @@ const mapWorkoutRow = (row: WorkoutRow, exercises: ExerciseRow[]): WorkoutWithEx
     .map(mapExerciseRow),
 });
 
-/** Code PostgREST renvoyé quand une colonne demandée n'existe pas (migration non appliquée). */
-const isMissingColumnError = (error: { code?: string; message?: string } | null) =>
-  !!error && (error.code === 'PGRST204' || /column .* does not exist|Could not find the '.*' column/i.test(error.message ?? ''));
-
 // ---------------------------------------------------------------------------
 // Lecture
 // ---------------------------------------------------------------------------
@@ -238,18 +233,6 @@ const toExerciseInsert = (workoutId: string, ex: NewWorkoutInput['exercises'][nu
     : null,
 });
 
-/** Sans la colonne `tempo` (migration 20261213180000 non appliquée). */
-const withoutTempo = (row: ExerciseInsertRow): ExerciseInsertRow => {
-  const { tempo, ...rest } = row;
-  return rest;
-};
-
-/** Sans aucune colonne ajoutée en décembre 2026 (migration 20261213120000 non appliquée). */
-const baseColumnsOnly = (row: ExerciseInsertRow): ExerciseInsertRow => {
-  const { weight_kg, technique_type, technique_params, linked_exercises, tempo, ...base } = row;
-  return base;
-};
-
 /**
  * Crée une séance et ses exercices.
  * En cas d'échec à l'insertion des exercices, la séance est supprimée pour ne pas
@@ -278,17 +261,7 @@ export const saveWorkout = async (input: NewWorkoutInput): Promise<WorkoutWithEx
   const rows = input.exercises.map((ex, i) => toExerciseInsert(workoutRow.id, ex, i));
 
   if (rows.length > 0) {
-    // Repli progressif si une migration n'est pas encore appliquée en production.
-    let { error } = await supabase.from('exercises').insert(rows);
-    if (isMissingColumnError(error)) {
-      console.warn('[WorkoutStorage] Colonne tempo absente : appliquez la migration 20261213180000.');
-      ({ error } = await supabase.from('exercises').insert(rows.map(withoutTempo)));
-    }
-    if (isMissingColumnError(error)) {
-      console.warn('[WorkoutStorage] Colonnes étendues absentes : appliquez la migration 20261213120000. Enregistrement sans charge ni technique.');
-      ({ error } = await supabase.from('exercises').insert(rows.map(baseColumnsOnly)));
-    }
-
+    const { error } = await supabase.from('exercises').insert(rows);
     if (error) {
       await supabase.from('workouts').delete().eq('id', workoutRow.id);
       throw error;

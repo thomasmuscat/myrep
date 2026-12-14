@@ -1,51 +1,46 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { supabase } from './SupabaseClient';
+/**
+ * Trophées MyRep.
+ *
+ * Les trophées sont CALCULÉS à partir de l'historique des séances (table workout_history)
+ * à chaque affichage. Rien n'est stocké sur le téléphone : ils sont identiques sur tous les
+ * appareils de l'utilisateur, ne peuvent pas être perdus, et ne peuvent pas être faussés.
+ * (Auparavant ils étaient gardés dans le stockage local, ce qui provoquait de faux
+ * trophées « débloqués » et des écarts entre téléphones.)
+ */
 import { getWorkoutHistory, WorkoutHistory } from './WorkoutStorage';
-import { summarizeHistory, maxDayStreak } from './WorkoutMetrics';
-import { getTrophyIconUrl, TrophyCategory, TrophyTier } from './TrophyIcons';
+import { exerciseMaxWeight, exerciseReps, maxDayStreak } from './WorkoutMetrics';
+import { TrophyCategory, TrophyTier } from './TrophyIcons';
 
-// Interface pour les conditions de déverrouillage des trophées
+export type TrophyMetric = 'workouts' | 'reps' | 'weight' | 'minutes' | 'days';
+
 export interface TrophyCondition {
   type: 'count' | 'value' | 'streak' | 'time';
   target: number;
-  metric: string;
+  metric: TrophyMetric | string;
 }
 
-// Interface pour les trophées
-export interface Trophy {
+export interface TrophyDefinition {
   id: string;
   name: string;
   description: string;
   category: TrophyCategory;
   tier: TrophyTier;
   condition: TrophyCondition;
-  imageUrl: string;
+}
+
+export interface Trophy extends TrophyDefinition {
   isUnlocked: boolean;
+  /** Progression 0–100. */
   progress: number;
+  /** Date de la séance qui a permis de débloquer le trophée. */
   unlockedAt?: string;
 }
 
-// Interface pour les trophées récents
 export interface RecentTrophy extends Trophy {
   unlockedAt: string;
 }
 
-// Clés pour le stockage des trophées
-const TROPHIES_KEY = 'myRep_trophies';
-const RECENT_TROPHIES_KEY = 'myRep_recent_trophies';
-
-// Fonction pour obtenir les clés de stockage spécifiques à l'utilisateur
-const getUserStorageKey = async (baseKey: string): Promise<string> => {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    console.warn('Aucun utilisateur connecté, utilisation de la clé par défaut');
-    return baseKey;
-  }
-  return `${baseKey}_${user.id}`;
-};
-
-// Données des trophées disponibles
-export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'>[] = [
+export const trophiesData: TrophyDefinition[] = [
   // Trophées de progression
   {
     id: 'progression_1',
@@ -53,8 +48,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Effectuer sa première séance d\'entraînement',
     category: TrophyCategory.PROGRESSION,
     tier: TrophyTier.BRONZE,
-    condition: { type: 'count', target: 1, metric: 'workouts' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.PROGRESSION, TrophyTier.BRONZE)
+    condition: { type: 'count', target: 1, metric: 'workouts' }
   },
   {
     id: 'progression_2',
@@ -62,8 +56,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Effectuer 10 séances d\'entraînement',
     category: TrophyCategory.PROGRESSION,
     tier: TrophyTier.SILVER,
-    condition: { type: 'count', target: 10, metric: 'workouts' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.PROGRESSION, TrophyTier.SILVER)
+    condition: { type: 'count', target: 10, metric: 'workouts' }
   },
   {
     id: 'progression_3',
@@ -71,8 +64,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Effectuer 50 séances d\'entraînement',
     category: TrophyCategory.PROGRESSION,
     tier: TrophyTier.GOLD,
-    condition: { type: 'count', target: 50, metric: 'workouts' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.PROGRESSION, TrophyTier.GOLD)
+    condition: { type: 'count', target: 50, metric: 'workouts' }
   },
   {
     id: 'progression_4',
@@ -80,8 +72,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Effectuer 100 séances d\'entraînement',
     category: TrophyCategory.PROGRESSION,
     tier: TrophyTier.PLATINUM,
-    condition: { type: 'count', target: 100, metric: 'workouts' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.PROGRESSION, TrophyTier.PLATINUM)
+    condition: { type: 'count', target: 100, metric: 'workouts' }
   },
   
   // Trophées de répétitions
@@ -91,8 +82,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Effectuer 1 000 répétitions au total',
     category: TrophyCategory.REPETITIONS,
     tier: TrophyTier.BRONZE,
-    condition: { type: 'count', target: 1000, metric: 'reps' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.REPETITIONS, TrophyTier.BRONZE)
+    condition: { type: 'count', target: 1000, metric: 'reps' }
   },
   {
     id: 'reps_2',
@@ -100,8 +90,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Effectuer 5 000 répétitions au total',
     category: TrophyCategory.REPETITIONS,
     tier: TrophyTier.SILVER,
-    condition: { type: 'count', target: 5000, metric: 'reps' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.REPETITIONS, TrophyTier.SILVER)
+    condition: { type: 'count', target: 5000, metric: 'reps' }
   },
   {
     id: 'reps_3',
@@ -109,8 +98,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Effectuer 10 000 répétitions au total',
     category: TrophyCategory.REPETITIONS,
     tier: TrophyTier.GOLD,
-    condition: { type: 'count', target: 10000, metric: 'reps' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.REPETITIONS, TrophyTier.GOLD)
+    condition: { type: 'count', target: 10000, metric: 'reps' }
   },
   {
     id: 'reps_4',
@@ -118,8 +106,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Effectuer 50 000 répétitions au total',
     category: TrophyCategory.REPETITIONS,
     tier: TrophyTier.PLATINUM,
-    condition: { type: 'count', target: 50000, metric: 'reps' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.REPETITIONS, TrophyTier.PLATINUM)
+    condition: { type: 'count', target: 50000, metric: 'reps' }
   },
   
   // Trophées de performance
@@ -129,8 +116,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Soulever 50 kg sur un exercice',
     category: TrophyCategory.PERFORMANCE,
     tier: TrophyTier.BRONZE,
-    condition: { type: 'value', target: 50, metric: 'weight' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.PERFORMANCE, TrophyTier.BRONZE)
+    condition: { type: 'value', target: 50, metric: 'weight' }
   },
   {
     id: 'performance_2',
@@ -138,8 +124,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Soulever 100 kg sur un exercice',
     category: TrophyCategory.PERFORMANCE,
     tier: TrophyTier.SILVER,
-    condition: { type: 'value', target: 100, metric: 'weight' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.PERFORMANCE, TrophyTier.SILVER)
+    condition: { type: 'value', target: 100, metric: 'weight' }
   },
   {
     id: 'performance_3',
@@ -147,8 +132,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Soulever 150 kg sur un exercice',
     category: TrophyCategory.PERFORMANCE,
     tier: TrophyTier.GOLD,
-    condition: { type: 'value', target: 150, metric: 'weight' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.PERFORMANCE, TrophyTier.GOLD)
+    condition: { type: 'value', target: 150, metric: 'weight' }
   },
   {
     id: 'performance_4',
@@ -156,8 +140,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Soulever 200 kg sur un exercice',
     category: TrophyCategory.PERFORMANCE,
     tier: TrophyTier.PLATINUM,
-    condition: { type: 'value', target: 200, metric: 'weight' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.PERFORMANCE, TrophyTier.PLATINUM)
+    condition: { type: 'value', target: 200, metric: 'weight' }
   },
   
   // Trophées de consistance
@@ -167,8 +150,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'S\'entraîner 3 jours de suite',
     category: TrophyCategory.CONSISTANCE,
     tier: TrophyTier.BRONZE,
-    condition: { type: 'streak', target: 3, metric: 'days' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.CONSISTANCE, TrophyTier.BRONZE)
+    condition: { type: 'streak', target: 3, metric: 'days' }
   },
   {
     id: 'consistance_2',
@@ -176,8 +158,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'S\'entraîner 7 jours de suite',
     category: TrophyCategory.CONSISTANCE,
     tier: TrophyTier.SILVER,
-    condition: { type: 'streak', target: 7, metric: 'days' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.CONSISTANCE, TrophyTier.SILVER)
+    condition: { type: 'streak', target: 7, metric: 'days' }
   },
   {
     id: 'consistance_3',
@@ -185,8 +166,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'S\'entraîner 14 jours de suite',
     category: TrophyCategory.CONSISTANCE,
     tier: TrophyTier.GOLD,
-    condition: { type: 'streak', target: 14, metric: 'days' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.CONSISTANCE, TrophyTier.GOLD)
+    condition: { type: 'streak', target: 14, metric: 'days' }
   },
   {
     id: 'consistance_4',
@@ -194,8 +174,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'S\'entraîner 30 jours de suite',
     category: TrophyCategory.CONSISTANCE,
     tier: TrophyTier.PLATINUM,
-    condition: { type: 'streak', target: 30, metric: 'days' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.CONSISTANCE, TrophyTier.PLATINUM)
+    condition: { type: 'streak', target: 30, metric: 'days' }
   },
   
   // Trophées de temps
@@ -205,8 +184,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Passer 60 minutes à s\'entraîner',
     category: TrophyCategory.TEMPS,
     tier: TrophyTier.BRONZE,
-    condition: { type: 'time', target: 60, metric: 'minutes' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.TEMPS, TrophyTier.BRONZE)
+    condition: { type: 'time', target: 60, metric: 'minutes' }
   },
   {
     id: 'temps_2',
@@ -214,8 +192,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Passer 300 minutes à s\'entraîner',
     category: TrophyCategory.TEMPS,
     tier: TrophyTier.SILVER,
-    condition: { type: 'time', target: 300, metric: 'minutes' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.TEMPS, TrophyTier.SILVER)
+    condition: { type: 'time', target: 300, metric: 'minutes' }
   },
   {
     id: 'temps_3',
@@ -223,8 +200,7 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Passer 1 000 minutes à s\'entraîner',
     category: TrophyCategory.TEMPS,
     tier: TrophyTier.GOLD,
-    condition: { type: 'time', target: 1000, metric: 'minutes' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.TEMPS, TrophyTier.GOLD)
+    condition: { type: 'time', target: 1000, metric: 'minutes' }
   },
   {
     id: 'temps_4',
@@ -232,239 +208,56 @@ export const trophiesData: Omit<Trophy, 'isUnlocked' | 'progress' | 'unlockedAt'
     description: 'Passer 5 000 minutes à s\'entraîner',
     category: TrophyCategory.TEMPS,
     tier: TrophyTier.PLATINUM,
-    condition: { type: 'time', target: 5000, metric: 'minutes' },
-    imageUrl: getTrophyIconUrl(TrophyCategory.TEMPS, TrophyTier.PLATINUM)
+    condition: { type: 'time', target: 5000, metric: 'minutes' }
   }
 ];
 
 // Initialiser les trophées pour un nouvel utilisateur
-export const initializeTrophies = async (): Promise<void> => {
-  try {
-    const userKey = await getUserStorageKey(TROPHIES_KEY);
-    const existingTrophiesJson = await AsyncStorage.getItem(userKey);
-    
-    if (!existingTrophiesJson) {
-      // Initialiser tous les trophées comme non débloqués
-      const initialTrophies: Trophy[] = trophiesData.map(trophy => ({
-        ...trophy,
-        isUnlocked: false,
-        progress: 0
-      }));
-      
-      await AsyncStorage.setItem(userKey, JSON.stringify(initialTrophies));
-      console.log('Trophées initialisés pour le nouvel utilisateur');
-    }
-  } catch (error) {
-    console.error('Erreur lors de l\'initialisation des trophées:', error);
-  }
-};
+/**
+ * Parcourt l'historique dans l'ordre chronologique et cumule les statistiques séance
+ * après séance : on retrouve ainsi la date exacte à laquelle chaque seuil a été franchi.
+ */
+export function computeTrophies(history: WorkoutHistory[]): Trophy[] {
+  const chronological = [...history].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+  const unlockedAt = new Map<string, string>();
+  const totals = { workouts: 0, reps: 0, weight: 0, minutes: 0, days: 0 };
 
-// Obtenir tous les trophées de l'utilisateur
-export const getUserTrophies = async (): Promise<Trophy[]> => {
-  try {
-    const userKey = await getUserStorageKey(TROPHIES_KEY);
-    const trophiesJson = await AsyncStorage.getItem(userKey);
-    
-    if (trophiesJson) {
-      return JSON.parse(trophiesJson);
-    }
-    
-    // Si aucun trophée n'est trouvé, initialiser les trophées
-    await initializeTrophies();
-    
-    // Récupérer les trophées initialisés
-    const initializedTrophiesJson = await AsyncStorage.getItem(userKey);
-    return initializedTrophiesJson ? JSON.parse(initializedTrophiesJson) : [];
-  } catch (error) {
-    console.error('Erreur lors de la récupération des trophées:', error);
-    return [];
-  }
-};
+  chronological.forEach((entry, index) => {
+    totals.workouts += 1;
+    totals.minutes += entry.duration;
+    entry.exercises.forEach((ex) => {
+      totals.reps += exerciseReps(ex);
+      totals.weight = Math.max(totals.weight, exerciseMaxWeight(ex));
+    });
+    totals.days = maxDayStreak(chronological.slice(0, index + 1));
 
-// Obtenir les trophées débloqués
-export const getUnlockedTrophies = async (): Promise<Trophy[]> => {
-  try {
-    const trophies = await getUserTrophies();
-    return trophies.filter(trophy => trophy.isUnlocked);
-  } catch (error) {
-    console.error('Erreur lors de la récupération des trophées débloqués:', error);
-    return [];
-  }
-};
+    trophiesData.forEach((t) => {
+      const value = totals[t.condition.metric as TrophyMetric] ?? 0;
+      if (!unlockedAt.has(t.id) && value >= t.condition.target) unlockedAt.set(t.id, entry.date);
+    });
+  });
 
-// Obtenir les trophées en progression (non débloqués mais avec une progression > 0)
-export const getInProgressTrophies = async (): Promise<Trophy[]> => {
-  try {
-    const trophies = await getUserTrophies();
-    return trophies.filter(trophy => !trophy.isUnlocked && trophy.progress > 0);
-  } catch (error) {
-    console.error('Erreur lors de la récupération des trophées en progression:', error);
-    return [];
-  }
-};
+  return trophiesData.map((t) => {
+    const value = totals[t.condition.metric as TrophyMetric] ?? 0;
+    const date = unlockedAt.get(t.id);
+    return {
+      ...t,
+      isUnlocked: !!date,
+      progress: Math.min(100, Math.round((value / t.condition.target) * 100)),
+      unlockedAt: date,
+    };
+  });
+}
 
-// Obtenir les trophées récemment débloqués
-export const getRecentTrophies = async (limit: number = 5): Promise<RecentTrophy[]> => {
-  try {
-    const userKey = await getUserStorageKey(RECENT_TROPHIES_KEY);
-    const recentTrophiesJson = await AsyncStorage.getItem(userKey);
-    
-    if (recentTrophiesJson) {
-      const recentTrophies: RecentTrophy[] = JSON.parse(recentTrophiesJson);
+/** Tous les trophées de l'utilisateur connecté, avec leur progression. */
+export const getUserTrophies = async (): Promise<Trophy[]> => computeTrophies(await getWorkoutHistory());
 
-      // Ne conserver que les trophées réellement débloqués (élimine les anciens trophées de test).
-      const unlockedIds = new Set((await getUnlockedTrophies()).map(t => t.id));
+export const getUnlockedTrophies = async (): Promise<Trophy[]> =>
+  (await getUserTrophies()).filter((t) => t.isUnlocked);
 
-      // Trier par date de déverrouillage (plus récent en premier)
-      return recentTrophies
-        .filter(t => unlockedIds.has(t.id))
-        .sort((a, b) => new Date(b.unlockedAt).getTime() - new Date(a.unlockedAt).getTime())
-        .slice(0, limit);
-    }
-    
-    return [];
-  } catch (error) {
-    console.error('Erreur lors de la récupération des trophées récents:', error);
-    return [];
-  }
-};
-
-// Mettre à jour la progression d'un trophée
-export const updateTrophyProgress = async (trophyId: string, newProgress: number): Promise<void> => {
-  try {
-    const userKey = await getUserStorageKey(TROPHIES_KEY);
-    const trophiesJson = await AsyncStorage.getItem(userKey);
-    
-    if (trophiesJson) {
-      const trophies: Trophy[] = JSON.parse(trophiesJson);
-      
-      // Trouver le trophée à mettre à jour
-      const trophyIndex = trophies.findIndex(t => t.id === trophyId);
-      
-      if (trophyIndex !== -1) {
-        const trophy = trophies[trophyIndex];
-        
-        // Mettre à jour la progression
-        trophy.progress = newProgress;
-        
-        // Vérifier si le trophée est débloqué
-        if (!trophy.isUnlocked && newProgress >= trophy.condition.target) {
-          trophy.isUnlocked = true;
-          trophy.unlockedAt = new Date().toISOString();
-          
-          // Ajouter aux trophées récents
-          await addToRecentTrophies(trophy as RecentTrophy);
-        }
-        
-        // Mettre à jour la liste des trophées
-        trophies[trophyIndex] = trophy;
-        await AsyncStorage.setItem(userKey, JSON.stringify(trophies));
-      }
-    }
-  } catch (error) {
-    console.error('Erreur lors de la mise à jour de la progression du trophée:', error);
-  }
-};
-
-// Ajouter un trophée aux trophées récents
-export const addToRecentTrophies = async (trophy: RecentTrophy): Promise<void> => {
-  try {
-    const userKey = await getUserStorageKey(RECENT_TROPHIES_KEY);
-    const recentTrophiesJson = await AsyncStorage.getItem(userKey);
-    
-    let recentTrophies: RecentTrophy[] = [];
-    
-    if (recentTrophiesJson) {
-      recentTrophies = JSON.parse(recentTrophiesJson);
-    }
-    
-    // Vérifier si le trophée est déjà dans la liste
-    const existingIndex = recentTrophies.findIndex(t => t.id === trophy.id);
-    
-    if (existingIndex !== -1) {
-      // Mettre à jour le trophée existant
-      recentTrophies[existingIndex] = trophy;
-    } else {
-      // Ajouter le nouveau trophée
-      recentTrophies.push(trophy);
-    }
-    
-    // Limiter la liste à 10 trophées récents
-    if (recentTrophies.length > 10) {
-      // Trier par date de déverrouillage (plus récent en premier)
-      recentTrophies.sort((a, b) => new Date(b.unlockedAt).getTime() - new Date(a.unlockedAt).getTime());
-      
-      // Garder seulement les 10 plus récents
-      recentTrophies = recentTrophies.slice(0, 10);
-    }
-    
-    await AsyncStorage.setItem(userKey, JSON.stringify(recentTrophies));
-  } catch (error) {
-    console.error('Erreur lors de l\'ajout aux trophées récents:', error);
-  }
-};
-
-// Vérifier et mettre à jour les trophées en fonction de l'historique des séances
-export const checkAndUpdateTrophies = async (): Promise<void> => {
-  try {
-    // Initialiser les trophées si nécessaire
-    await initializeTrophies();
-    
-    // Récupérer l'historique des séances
-    const history = await getWorkoutHistory();
-    
-    // Récupérer les trophées actuels
-    const trophies = await getUserTrophies();
-    
-    // Calculer les statistiques pour les trophées
-    const stats = calculateTrophyStats(history);
-    
-    // Mettre à jour la progression de chaque trophée
-    for (const trophy of trophies) {
-      let newProgress = 0;
-      
-      switch (trophy.condition.metric) {
-        case 'workouts':
-          newProgress = stats.totalWorkouts;
-          break;
-        case 'reps':
-          newProgress = stats.totalReps;
-          break;
-        case 'weight':
-          newProgress = stats.maxWeight;
-          break;
-        case 'days':
-          newProgress = stats.maxStreak;
-          break;
-        case 'minutes':
-          newProgress = stats.totalDuration;
-          break;
-        default:
-          newProgress = trophy.progress;
-      }
-      
-      // Mettre à jour la progression si elle a changé
-      if (newProgress !== trophy.progress) {
-        await updateTrophyProgress(trophy.id, newProgress);
-      }
-    }
-    
-    // Le bloc qui « débloquait » d'office « 10K Répétitions » et « Défi 100 kg » pour
-    // tester l'interface a été retiré : ces faux trophées apparaissaient chez tous les nouveaux
-    // utilisateurs. Les entrées déjà enregistrées sont filtrées dans getRecentTrophies().
-  } catch (error) {
-    console.error('Erreur lors de la vérification et de la mise à jour des trophées:', error);
-  }
-};
-
-// Statistiques des trophées : mêmes calculs que l'accueil et l'historique (séries réellement faites).
-const calculateTrophyStats = (history: WorkoutHistory[]) => {
-  const summary = summarizeHistory(history);
-  return {
-    totalWorkouts: summary.workouts,
-    totalReps: summary.reps,
-    maxWeight: summary.maxWeight,
-    totalDuration: summary.minutes,
-    maxStreak: maxDayStreak(history),
-  };
-};
+/** Derniers trophées débloqués, du plus récent au plus ancien. */
+export const getRecentTrophies = async (limit: number = 5): Promise<RecentTrophy[]> =>
+  (await getUnlockedTrophies())
+    .filter((t): t is RecentTrophy => !!t.unlockedAt)
+    .sort((a, b) => new Date(b.unlockedAt).getTime() - new Date(a.unlockedAt).getTime())
+    .slice(0, limit);
