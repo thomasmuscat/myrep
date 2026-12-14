@@ -157,8 +157,8 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   title: {
+    fontFamily: 'Ibrand',
     fontSize: 32,
-    fontWeight: '700',
     color: '#000',
     marginBottom: 8,
   },

@@ -1,15 +1,19 @@
-import { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, Switch, Alert, Modal, FlatList } from 'react-native';
+import { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, Modal, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { User, Settings, Bell, Shield, CircleHelp as HelpCircle, LogOut, ChevronRight, Moon, Mail, Lock, Award, Trophy, X, Sparkles, Check } from 'lucide-react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
+import * as Linking from 'expo-linking';
 import { getCurrentUser, signOut } from '../../components/SupabaseAuthService';
 import { getProfile } from '../../components/SupabaseProfileService';
-import { getUserTrophies, getUnlockedTrophies, getInProgressTrophies, Trophy as TrophyType, checkAndUpdateTrophies } from '../../components/TrophySystem';
+import { getUserTrophies, Trophy as TrophyType } from '../../components/TrophySystem';
 import { TrophyCategory, TrophyTier } from '../../components/TrophyIcons';
+import TrophyBadge from '../../components/TrophyBadge';
 import { aiSubscriptionService, AISubscriptionPlan, UserAISubscription } from '../../components/AISubscriptionService';
+import { getWorkoutHistory } from '../../components/WorkoutStorage';
+import { summarizeHistory } from '../../components/WorkoutMetrics';
+import { useDevice } from '../../components/device/DeviceManager';
 
 // Interface pour les données du profil utilisateur
 interface UserProfile {
@@ -21,16 +25,13 @@ interface UserProfile {
   height?: number;
   level?: string;
   goal?: string;
+  createdAt?: string;
 }
 
 export default function ProfileScreen() {
-  const [darkMode, setDarkMode] = useState(false);
-  const [notifications, setNotifications] = useState(true);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
   const [trophies, setTrophies] = useState<TrophyType[]>([]);
   const [unlockedTrophies, setUnlockedTrophies] = useState<TrophyType[]>([]);
-  const [inProgressTrophies, setInProgressTrophies] = useState<TrophyType[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<TrophyCategory | null>(null);
   const [showTrophyModal, setShowTrophyModal] = useState(false);
   const [selectedTrophy, setSelectedTrophy] = useState<TrophyType | null>(null);
@@ -38,13 +39,16 @@ export default function ProfileScreen() {
   const [availablePlans, setAvailablePlans] = useState<AISubscriptionPlan[]>([]);
   const [currentSubscription, setCurrentSubscription] = useState<UserAISubscription | null>(null);
   const [remainingCalls, setRemainingCalls] = useState<number>(0);
+  const [activity, setActivity] = useState({ reps: 0, workouts: 0 });
+  const deviceSnapshot = useDevice();
+  const connectedDevice = deviceSnapshot.status === 'connected' ? deviceSnapshot.device : null;
 
-  console.log('📱 Profile screen rendered');
-
-  useEffect(() => {
+  // Rechargé à chaque affichage : les modifications faites dans « Modifier le profil »
+  // apparaissent désormais immédiatement au retour sur cet écran.
+  useFocusEffect(
+    useCallback(() => {
     const loadUserProfile = async () => {
       try {
-        setLoading(true);
         const user = await getCurrentUser();
 
         if (user) {
@@ -59,42 +63,53 @@ export default function ProfileScreen() {
               weight: profile.weight || 0,
               height: profile.height || 0,
               level: profile.fitness_level || '',
-              goal: profile.goals?.[0] || ''
+              goal: profile.goals?.[0] || '',
+              createdAt: profile.created_at
             });
           }
+
+          // Chiffres réels issus de l'historique (remplacent les valeurs codées en dur « 12 540 » et « 8 »).
+          const summary = summarizeHistory(await getWorkoutHistory());
+          setActivity({ reps: summary.reps, workouts: summary.workouts });
         }
       } catch (error) {
         console.error('Erreur lors du chargement du profil:', error);
       } finally {
-        setLoading(false);
       }
     };
 
     loadUserProfile();
-  }, []);
+    }, [])
+  );
   
   // Charger les trophées de l'utilisateur
   const loadTrophies = useCallback(async () => {
     try {
-      // Vérifier et mettre à jour les trophées
-      await checkAndUpdateTrophies();
-      
-      // Récupérer tous les trophées
+      // Une seule lecture de l'historique : les trophées en sont déduits.
       const allTrophies = await getUserTrophies();
       setTrophies(allTrophies);
-      
-      // Récupérer les trophées débloqués
-      const unlocked = await getUnlockedTrophies();
-      setUnlockedTrophies(unlocked);
-      
-      // Récupérer les trophées en progression
-      const inProgress = await getInProgressTrophies();
-      setInProgressTrophies(inProgress);
+      setUnlockedTrophies(allTrophies.filter(t => t.isUnlocked));
     } catch (error) {
       console.error('Erreur lors du chargement des trophées:', error);
     }
   }, []);
   
+  const loadSubscriptionData = async () => {
+    try {
+
+      const plans = await aiSubscriptionService.getAvailablePlans();
+      setAvailablePlans(plans);
+
+      const subscription = await aiSubscriptionService.getUserSubscription();
+      setCurrentSubscription(subscription);
+
+      const remaining = await aiSubscriptionService.getRemainingCalls();
+      setRemainingCalls(remaining);
+    } catch (error) {
+      console.error('Error loading subscription data:', error);
+    }
+  };
+
   // Recharger les trophées à chaque fois que l'écran est affiché
   useFocusEffect(
     useCallback(() => {
@@ -103,55 +118,41 @@ export default function ProfileScreen() {
     }, [loadTrophies])
   );
 
-  const loadSubscriptionData = async () => {
-    try {
-      console.log('🔄 Chargement des données d\'abonnement...');
-
-      const plans = await aiSubscriptionService.getAvailablePlans();
-      console.log('📋 Plans disponibles:', plans.length);
-      setAvailablePlans(plans);
-
-      const subscription = await aiSubscriptionService.getUserSubscription();
-      console.log('💳 Abonnement actuel:', subscription?.plan?.display_name || 'Aucun');
-      setCurrentSubscription(subscription);
-
-      const remaining = await aiSubscriptionService.getRemainingCalls();
-      console.log('🎯 Appels restants:', remaining);
-      setRemainingCalls(remaining);
-    } catch (error) {
-      console.error('Error loading subscription data:', error);
-    }
-  };
 
   const handleSelectPlan = async (planName: string) => {
-    Alert.alert(
-      'Changer d\'abonnement',
-      `Voulez-vous passer à l'abonnement ${planName} ?`,
-      [
-        { text: 'Annuler', style: 'cancel' },
-        {
-          text: 'Confirmer',
-          onPress: async () => {
-            const success = await aiSubscriptionService.switchPlan(planName);
-            if (success) {
-              Alert.alert('Succès', 'Votre abonnement a été mis à jour !');
-              await loadSubscriptionData();
-              setShowSubscriptionModal(false);
-            } else {
-              Alert.alert('Erreur', 'Impossible de changer d\'abonnement');
-            }
-          }
-        }
-      ]
-    );
+    const plan = availablePlans.find(p => p.name === planName);
+
+    // Aucun paiement n'est encore intégré (ni App Store / Google Play, ni Stripe) :
+    // l'ancien code activait Pro ou Premium gratuitement, sans transaction.
+    if (plan && plan.price_monthly > 0) {
+      Alert.alert(
+        `${plan.display_name} — bientôt disponible`,
+        'Le paiement des abonnements sera disponible prochainement. Vous conservez en attendant l\'accès gratuit.'
+      );
+      return;
+    }
+
+    if (plan && plan.id === currentSubscription?.plan_id) {
+      Alert.alert(plan.display_name, 'C\'est déjà votre offre actuelle.');
+      return;
+    }
+    Alert.alert('Abonnement', 'Le changement d\'offre sera possible dès que le paiement sera intégré.');
   };
   
   // Données par défaut si aucun profil n'est trouvé
+  const displayName = userProfile?.name || 'Athlète';
   const defaultUserInfo = {
-    name: userProfile?.name || 'Utilisateur',
-    email: userProfile?.email || 'utilisateur@example.com',
-    joinDate: 'Membre depuis octobre 2025',
-    avatar: 'https://images.unsplash.com/photo-1568602471122-7832951cc4c5?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1740&q=80'
+    name: displayName,
+    email: userProfile?.email || '',
+    joinDate: userProfile?.createdAt
+      ? `Membre depuis ${new Date(userProfile.createdAt).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })}`
+      : '',
+    initials: displayName
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map(part => part[0]?.toUpperCase())
+      .join('') || 'A',
   };
   
   // Obtenir le libellé du niveau
@@ -214,7 +215,7 @@ export default function ProfileScreen() {
               console.log('🔴 signOut réussi, navigation...');
               setTimeout(() => {
                 router.dismissAll();
-                router.replace('/auth/index');
+                router.replace('/auth');
                 console.log('🔴 Navigation effectuée');
               }, 300);
             } catch (error) {
@@ -258,7 +259,18 @@ export default function ProfileScreen() {
     return Array.from(categories);
   };
   
-  const menuItems = [
+  interface MenuItem {
+    title: string;
+    icon: string;
+    color: string;
+    action?: () => void;
+    badge?: string;
+    toggle?: boolean;
+    value?: boolean;
+    onToggle?: (value: boolean) => void;
+  }
+
+  const menuItems: MenuItem[] = [
     {
       title: 'Paramètres du compte',
       icon: 'User',
@@ -284,39 +296,13 @@ export default function ProfileScreen() {
       color: '#5856D6',
       action: handleChangePassword
     },
-    {
-      title: 'Notifications',
-      icon: 'Bell',
-      color: '#FF9500',
-      toggle: true,
-      value: notifications,
-      onToggle: (value: boolean) => {
-        setNotifications(value);
-        Alert.alert('Notifications', value ? 'Notifications activées' : 'Notifications désactivées');
-      }
-    },
-    {
-      title: 'Mode sombre',
-      icon: 'Moon',
-      color: '#5856D6',
-      toggle: true,
-      value: darkMode,
-      onToggle: (value: boolean) => {
-        setDarkMode(value);
-        Alert.alert('Mode sombre', value ? 'Mode sombre activé (prochainement)' : 'Mode clair activé');
-      }
-    },
-    {
-      title: 'Confidentialité',
-      icon: 'Shield',
-      color: '#34C759',
-      action: () => Alert.alert('Confidentialité', 'Paramètres de confidentialité à venir prochainement')
-    },
+    // « Notifications », « Mode sombre » et « Confidentialité » ont été retirés : ils n'avaient
+    // aucun effet (pas de SDK de notifications, pas de thème sombre, simple alerte « à venir »).
     {
       title: 'Aide & Support',
       icon: 'HelpCircle',
       color: '#FF2D55',
-      action: () => Alert.alert('Aide & Support', 'Besoin d\'aide ? Contactez-nous à support@myrep.com')
+      action: () => Linking.openURL('mailto:support@myrep.com?subject=MyRep%20-%20Aide')
     },
     { 
       title: 'Déconnexion', 
@@ -367,10 +353,10 @@ export default function ProfileScreen() {
       >
         <Animated.View entering={FadeInDown.delay(100).springify()}>
           <View style={styles.profileCard}>
-            <Image 
-              source={{ uri: defaultUserInfo.avatar }} 
-              style={styles.avatar}
-            />
+            {/* Initiales à la place d'une photo de banque d'images présentée comme celle de l'utilisateur. */}
+            <View style={[styles.avatar, { backgroundColor: '#648564', alignItems: 'center', justifyContent: 'center' }]}>
+              <Text style={{ color: '#fff', fontSize: 36, fontFamily: 'Ibrand' }}>{defaultUserInfo.initials}</Text>
+            </View>
             <Text style={styles.userName}>{defaultUserInfo.name}</Text>
             <Text style={styles.userEmail}>{defaultUserInfo.email}</Text>
             <Text style={styles.joinDate}>{defaultUserInfo.joinDate}</Text>
@@ -403,12 +389,12 @@ export default function ProfileScreen() {
               
               <View style={styles.profileInfoItem}>
                 <Text style={styles.profileInfoLabel}>Niveau</Text>
-                <Text style={styles.profileInfoValue}>{getLevelLabel(userProfile.level)}</Text>
+                <Text style={styles.profileInfoValue}>{getLevelLabel(userProfile.level ?? '')}</Text>
               </View>
               
               <View style={styles.profileInfoItem}>
                 <Text style={styles.profileInfoLabel}>Objectif</Text>
-                <Text style={styles.profileInfoValue}>{getGoalLabel(userProfile.goal)}</Text>
+                <Text style={styles.profileInfoValue}>{getGoalLabel(userProfile.goal ?? '')}</Text>
               </View>
             </View>
           </Animated.View>
@@ -422,13 +408,13 @@ export default function ProfileScreen() {
             </View>
             <View style={styles.statDivider} />
             <View style={styles.statCard}>
-              <Text style={styles.statValue}>12 540</Text>
+              <Text style={styles.statValue}>{activity.reps.toLocaleString('fr-FR')}</Text>
               <Text style={styles.statLabel}>Répétitions</Text>
             </View>
             <View style={styles.statDivider} />
             <View style={styles.statCard}>
-              <Text style={styles.statValue}>8</Text>
-              <Text style={styles.statLabel}>Réussites</Text>
+              <Text style={styles.statValue}>{activity.workouts}</Text>
+              <Text style={styles.statLabel}>Séances</Text>
             </View>
           </View>
         </Animated.View>
@@ -498,10 +484,7 @@ export default function ProfileScreen() {
                         } : styles.trophyIconContainerLocked
                       ]}>
                         {item.isUnlocked ? (
-                          <Image 
-                            source={{ uri: item.imageUrl }} 
-                            style={styles.trophyIcon}
-                          />
+                          <TrophyBadge category={item.category} tier={item.tier} size={26} />
                         ) : (
                           <Trophy size={24} color="#8E8E93" />
                         )}
@@ -591,15 +574,19 @@ export default function ProfileScreen() {
             
             <View style={styles.deviceCard}>
               <View style={styles.deviceInfo}>
-                <Text style={styles.deviceName}>Appareil MyRep</Text>
-                <Text style={styles.deviceStatus}>Connecté</Text>
+                <Text style={styles.deviceName}>{connectedDevice?.name ?? 'Boîtier MyRep'}</Text>
+                <Text style={styles.deviceStatus}>
+                  {connectedDevice
+                    ? connectedDevice.transport === 'simulator' ? 'Simulateur connecté' : 'Connecté'
+                    : 'Aucun boîtier connecté'}
+                </Text>
               </View>
-              <TouchableOpacity style={styles.deviceButton}>
+              <TouchableOpacity style={styles.deviceButton} onPress={() => router.push('/workout/connect-device')}>
                 <Text style={styles.deviceButtonText}>Gérer</Text>
               </TouchableOpacity>
             </View>
             
-            <TouchableOpacity style={styles.addDeviceButton}>
+            <TouchableOpacity style={styles.addDeviceButton} onPress={() => router.push('/workout/connect-device')}>
               <Text style={styles.addDeviceText}>+ Ajouter un nouvel appareil</Text>
             </TouchableOpacity>
           </View>
@@ -717,10 +704,7 @@ export default function ProfileScreen() {
                     borderColor: getTrophyTierColor(selectedTrophy.tier)
                   }
                 ]}>
-                  <Image 
-                    source={{ uri: selectedTrophy.imageUrl }} 
-                    style={styles.trophyModalIcon}
-                  />
+                  <TrophyBadge category={selectedTrophy.category} tier={selectedTrophy.tier} size={44} />
                 </View>
                 
                 <Text style={styles.trophyModalCategory}>{selectedTrophy.category}</Text>
@@ -1142,6 +1126,7 @@ const styles = StyleSheet.create({
     marginRight: 15,
   },
   menuTitle: {
+    fontFamily: 'Inter-Medium',
     flex: 1,
     fontSize: 16,
     color: '#333',

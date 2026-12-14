@@ -16,10 +16,6 @@ export default function MPIRankingsScreen() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [userRank, setUserRank] = useState<{ rank: number; totalUsers: number; percentile: number } | null>(null);
 
-  useEffect(() => {
-    loadRankings();
-  }, [selectedPeriod, selectedCategory]);
-
   const loadRankings = async () => {
     try {
       setLoading(true);
@@ -41,6 +37,15 @@ export default function MPIRankingsScreen() {
       setLoading(false);
     }
   };
+  useEffect(() => {
+    // Chargement asynchrone (l'indicateur de chargement est activé immédiatement).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadRankings();
+  // Intentionnel : rechargement à chaque changement de période ou de catégorie.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPeriod, selectedCategory]);
+
+
 
   const getMedalColor = (position: number) => {
     if (position === 1) return '#FFD700'; // Gold
@@ -246,8 +251,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   headerTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 24,
-    fontWeight: '800',
     color: '#1a1a1a',
   },
   headerSubtitle: {

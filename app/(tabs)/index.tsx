@@ -1,29 +1,26 @@
 import { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, ActivityIndicator, Alert, ImageBackground, Dimensions } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Play, Calendar, Clock, Award, ChevronRight, Activity, Weight, TrendingUp, ChartBar as BarChart, Repeat, Calendar as CalendarIcon, Sparkles } from 'lucide-react-native';
-import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
+import { Award, ChevronRight, Activity, Play, Plus, Weight, TrendingUp } from 'lucide-react-native';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import { router, useFocusEffect } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { BlurView } from 'expo-blur';
+import { colors, fonts, heroGradient, radius } from '@/constants/theme';
 import { getCurrentUser } from '../../components/SupabaseAuthService';
 import { getProfile } from '../../components/SupabaseProfileService';
-import { getRecentTrophies, RecentTrophy, checkAndUpdateTrophies } from '../../components/TrophySystem';
-import { TrophyTier } from '../../components/TrophyIcons';
+import { getRecentTrophies, RecentTrophy } from '../../components/TrophySystem';
+import TrophyBadge from '../../components/TrophyBadge';
 import * as WorkoutStorage from '../../components/WorkoutStorage';
-
-const { width } = Dimensions.get('window');
+import { summarizeHistory, weeklyAverage, currentWeekByDay } from '../../components/WorkoutMetrics';
 
 export default function HomeScreen() {
-  const [greeting, setGreeting] = useState('');
   const [userName, setUserName] = useState('');
-  const [currentDate, setCurrentDate] = useState('');
   const [recentWorkouts, setRecentWorkouts] = useState<WorkoutStorage.WorkoutWithExercises[]>([]);
-  const [workoutHistory, setWorkoutHistory] = useState<WorkoutStorage.WorkoutHistory[]>([]);
   const [loading, setLoading] = useState(true);
   const [recentTrophies, setRecentTrophies] = useState<RecentTrophy[]>([]);
   const [weeklyProgress, setWeeklyProgress] = useState<number[]>([0, 0, 0, 0, 0, 0, 0]);
-  const [activeDay, setActiveDay] = useState<number>(new Date().getDay());
+  /** Index du jour courant, lundi = 0. */
+  const [activeDay, setActiveDay] = useState<number>((new Date().getDay() + 6) % 7);
   const [stats, setStats] = useState({
     totalWeight: 0,
     totalDuration: 0,
@@ -56,29 +53,15 @@ export default function HomeScreen() {
     loadUserProfile();
   }, []);
   
+  // Horloge rafraîchie toutes les minutes : salutation et date en sont dérivées.
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    // Mettre à jour le message de bienvenue en fonction de l'heure
-    const updateGreeting = () => {
-      const hour = new Date().getHours();
-      if (hour < 6) setGreeting('Bonsoir');
-      else if (hour < 12) setGreeting('Bonjour');
-      else if (hour < 18) setGreeting('Bon après-midi');
-      else setGreeting('Bonsoir');
-    };
-    
-    // Mettre à jour le message immédiatement
-    updateGreeting();
-    
-    // Configurer un intervalle pour mettre à jour le message toutes les heures
-    const intervalId = setInterval(updateGreeting, 60 * 60 * 1000);
-    
-    // Formater la date actuelle
-    const options: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'long', day: 'numeric' };
-    setCurrentDate(new Date().toLocaleDateString('fr-FR', options));
-    
-    // Nettoyer l'intervalle lors du démontage du composant
+    const intervalId = setInterval(() => setNow(new Date()), 60 * 1000);
     return () => clearInterval(intervalId);
   }, []);
+  const hour = now.getHours();
+  const greeting = hour < 6 ? 'Bonsoir' : hour < 12 ? 'Bonjour' : hour < 18 ? 'Bon après-midi' : 'Bonsoir';
+  const currentDate = now.toLocaleDateString('fr-FR', { weekday: 'long', month: 'long', day: 'numeric' });
 
   // Charger les séances récentes et l'historique pour calculer les statistiques
   const loadRecentWorkoutsAndHistory = async () => {
@@ -86,7 +69,6 @@ export default function HomeScreen() {
       setLoading(true);
       
       // Vérifier et mettre à jour les trophées
-      await checkAndUpdateTrophies();
       
       // Charger les séances (modèles)
       const allWorkouts = await WorkoutStorage.getAllWorkouts();
@@ -101,7 +83,6 @@ export default function HomeScreen() {
       
       // Charger l'historique des séances effectuées
       const history = await WorkoutStorage.getWorkoutHistory();
-      setWorkoutHistory(history);
       
       // Calculer les statistiques en utilisant l'historique des séances
       calculateStats(history);
@@ -111,7 +92,6 @@ export default function HomeScreen() {
       
       // Charger les trophées récents
       const trophies = await getRecentTrophies(2);
-      console.log("Trophées récents chargés:", trophies);
       setRecentTrophies(trophies);
     } catch (error) {
       console.error('Erreur lors du chargement des séances récentes et de l\'historique:', error);
@@ -120,104 +100,32 @@ export default function HomeScreen() {
     }
   };
 
-  // Calculer les statistiques basées sur l'historique des séances
+  // Statistiques calculées à partir des séries RÉELLEMENT effectuées (module partagé).
   const calculateStats = (history: WorkoutStorage.WorkoutHistory[]) => {
-    // Calculer le nombre total de répétitions et le poids total
-    let totalReps = 0;
-    let totalWeight = 0;
-    let totalDuration = 0;
-    let maxWeight = 0;
-    
-    history.forEach(entry => {
-      totalDuration += entry.duration;
-      
-      entry.exercises.forEach(exercise => {
-        const repsPerExercise = exercise.sets * exercise.reps;
-        totalReps += repsPerExercise;
-        totalWeight += exercise.weight * repsPerExercise;
-        
-        // Trouver le poids maximum soulevé
-        if (exercise.weight > maxWeight) {
-          maxWeight = exercise.weight;
-        }
-      });
-    });
-    
-    // Convertir le poids total en tonnes
-    const totalWeightInTons = totalWeight / 1000;
-    
-    // Calculer le rapport poids-puissance (poids maximum / nombre total de répétitions)
-    // Une formule simplifiée pour l'exemple
-    const powerToWeightRatio = totalReps > 0 ? (maxWeight / (totalReps / 100)).toFixed(2) : 0;
-    
-    // Calculer la moyenne de séances par semaine
-    const weeklyAverage = calculateWeeklyAverage(history);
-    
+    const summary = summarizeHistory(history);
     setStats({
-      totalWeight: totalWeightInTons,
-      totalDuration,
-      powerToWeightRatio: Number(powerToWeightRatio),
-      totalReps,
-      totalWorkouts: history.length,
-      weeklyAverage
-     });
+      totalWeight: summary.volumeKg / 1000,
+      totalDuration: summary.minutes,
+      // L'ancien « rapport poids-puissance » (charge max ÷ reps/100) n'avait pas de sens
+      // physique et n'était pas affiché : il est retiré.
+      powerToWeightRatio: 0,
+      totalReps: summary.reps,
+      totalWorkouts: summary.workouts,
+      weeklyAverage: weeklyAverage(history),
+    });
   };
 
-  // Calculer la moyenne de séances par semaine
-  const calculateWeeklyAverage = (history: WorkoutStorage.WorkoutHistory[]): number => {
-    if (history.length === 0) return 0;
-    
-    // Trouver la date de la première séance
-    const dates = history.map(entry => new Date(entry.date).getTime());
-    const oldestDate = new Date(Math.min(...dates));
-    const now = new Date();
-    
-    // Calculer le nombre de semaines depuis la première séance
-    const msInWeek = 1000 * 60 * 60 * 24 * 7;
-    const weeksDiff = Math.max(1, Math.ceil((now.getTime() - oldestDate.getTime()) / msInWeek));
-    
-    // Calculer la moyenne
-    return parseFloat((history.length / weeksDiff).toFixed(1));
-  };
-
-  // Calculer la progression hebdomadaire
+  // Séances par jour de la semaine en cours (lundi → dimanche).
   const calculateWeeklyProgress = (history: WorkoutStorage.WorkoutHistory[]) => {
-    // Initialiser un tableau pour compter les séances par jour de la semaine
-    const daysOfWeek = [0, 0, 0, 0, 0, 0, 0]; // [Dimanche, Lundi, ..., Samedi]
-    
-    // Obtenir la date de début de la semaine actuelle (dimanche)
-    const today = new Date();
-    const startOfWeek = new Date(today);
-    startOfWeek.setDate(today.getDate() - today.getDay()); // Revenir au dimanche
-    startOfWeek.setHours(0, 0, 0, 0);
-    
-    // Filtrer les séances de la semaine actuelle
-    const thisWeekWorkouts = history.filter(entry => {
-      const entryDate = new Date(entry.date);
-      return entryDate >= startOfWeek;
-    });
-    
-    // Compter les séances par jour
-    thisWeekWorkouts.forEach(entry => {
-      const entryDate = new Date(entry.date);
-      const dayOfWeek = entryDate.getDay(); // 0 = Dimanche, 1 = Lundi, etc.
-      daysOfWeek[dayOfWeek]++;
-    });
-    
-    // Mettre à jour l'état
-    setWeeklyProgress(daysOfWeek);
-    
-    // Définir le jour actif (aujourd'hui)
-    setActiveDay(today.getDay());
+    setWeeklyProgress(currentWeekByDay(history));
+    setActiveDay((new Date().getDay() + 6) % 7);
   };
 
   // Recharger les séances à chaque fois que l'écran est affiché
   useFocusEffect(
     useCallback(() => {
       loadRecentWorkoutsAndHistory();
-      return () => {
-        // Nettoyage si nécessaire
-      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [])
   );
 
@@ -239,15 +147,8 @@ export default function HomeScreen() {
 
   return (
     <View style={styles.container}>
-      <ImageBackground
-        source={{ uri: 'https://images.pexels.com/photos/1103833/pexels-photo-1103833.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=2' }}
-        style={styles.backgroundImage}
-        resizeMode="cover"
-      >
-        <LinearGradient
-          colors={['rgba(0,0,0,0.3)', 'rgba(0,0,0,0.5)']}
-          style={styles.overlay}
-        />
+      {/* Dégradé aux couleurs MyRep à la place d'une photo externe (Pexels/Imgur) : plus de fond vide hors ligne ni de droits incertains. */}
+      <LinearGradient colors={heroGradient} style={styles.backgroundImage}>
 
         <SafeAreaView style={styles.safeArea}>
           <ScrollView
@@ -260,10 +161,11 @@ export default function HomeScreen() {
                 <Text style={styles.date}>{currentDate}</Text>
               </View>
               <TouchableOpacity style={styles.profileButton} onPress={() => router.push('/profile')}>
-                <Image
-                  source={{ uri: 'https://images.unsplash.com/photo-1568602471122-7832951cc4c5?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1740&q=80' }}
-                  style={styles.profileImage}
-                />
+                <View style={[styles.profileImage, { backgroundColor: 'rgba(255,255,255,0.15)', alignItems: 'center', justifyContent: 'center' }]}>
+                  <Text style={{ color: '#fff', fontFamily: 'Ibrand', fontSize: 18 }}>
+                    {(userName || 'A').charAt(0).toUpperCase()}
+                  </Text>
+                </View>
               </TouchableOpacity>
             </View>
 
@@ -308,6 +210,44 @@ export default function HomeScreen() {
                 </View>
               </Animated.View>
 
+              {/* Action principale de l'accueil : démarrer une séance (les séances étaient
+                  chargées mais jamais affichées). */}
+              <Animated.View entering={FadeInDown.delay(175).springify()}>
+                <View style={styles.sectionHeader}>
+                  <Text style={styles.sectionTitle}>Mes séances</Text>
+                  <TouchableOpacity onPress={() => router.push('/workouts')}>
+                    <Text style={styles.seeAllText}>Voir tout</Text>
+                  </TouchableOpacity>
+                </View>
+                {!loading && recentWorkouts.length === 0 ? (
+                  <TouchableOpacity style={styles.startCard} onPress={() => router.push('/workout/create')}>
+                    <View style={styles.startIcon}>
+                      <Plus size={20} color={colors.textOnPrimary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.startName}>Créer ma première séance</Text>
+                      <Text style={styles.startMeta}>Choisissez vos exercices, charges et tempo</Text>
+                    </View>
+                  </TouchableOpacity>
+                ) : (
+                  recentWorkouts.map(workout => (
+                    <TouchableOpacity key={workout.id} style={styles.startCard} onPress={() => startWorkout(workout.id)}>
+                      <View style={styles.startIcon}>
+                        <Play size={18} color={colors.textOnPrimary} fill={colors.textOnPrimary} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.startName} numberOfLines={1}>{workout.name}</Text>
+                        <Text style={styles.startMeta}>
+                          {workout.exercises.length} exercice{workout.exercises.length > 1 ? 's' : ''}
+                          {workout.duration_minutes ? ` · ${workout.duration_minutes} min` : ''}
+                        </Text>
+                      </View>
+                      <ChevronRight size={20} color={colors.primary} />
+                    </TouchableOpacity>
+                  ))
+                )}
+              </Animated.View>
+
               <Animated.View entering={FadeInDown.delay(200).springify()}>
                 <View style={styles.sectionHeader}>
                   <Text style={styles.sectionTitle}>Progression</Text>
@@ -329,7 +269,7 @@ export default function HomeScreen() {
                         key={index}
                         style={[
                           styles.dayLabel,
-                          (index + 1) % 7 === activeDay ? styles.activeDayLabel : null
+                          index === activeDay ? styles.activeDayLabel : null
                         ]}
                       >
                         {day}
@@ -337,7 +277,7 @@ export default function HomeScreen() {
                     ))}
                   </View>
                   <View style={styles.progressBars}>
-                    {weeklyProgress.slice(1).concat(weeklyProgress.slice(0, 1)).map((height, index) => {
+                    {weeklyProgress.map((height, index) => {
                       const maxHeight = Math.max(...weeklyProgress);
                       const relativeHeight = maxHeight > 0 ? height / maxHeight : 0;
 
@@ -347,7 +287,7 @@ export default function HomeScreen() {
                             style={[
                               styles.progressBar,
                               { height: `${relativeHeight * 100}%` },
-                              (index + 1) % 7 === activeDay ? styles.activeBar : null
+                              index === activeDay ? styles.activeBar : null
                             ]}
                           />
                         </View>
@@ -378,40 +318,24 @@ export default function HomeScreen() {
                           styles.achievementIconContainer,
                           { backgroundColor: `${getTrophyTierColor(trophy.tier)}20` }
                         ]}>
-                          <Image
-                            source={{ uri: trophy.imageUrl }}
-                            style={styles.trophyIcon}
-                            resizeMode="contain"
-                          />
+                          <TrophyBadge category={trophy.category} tier={trophy.tier} size={24} />
                         </View>
                         <Text style={styles.achievementTitle}>{trophy.name}</Text>
                         <Text style={styles.achievementDesc}>{trophy.description}</Text>
                       </TouchableOpacity>
                     ))
                   ) : (
-                    <>
-                      <TouchableOpacity
-                        style={styles.achievementCard}
-                        onPress={() => router.push('/profile')}
-                      >
-                        <View style={styles.achievementIconContainer}>
-                          <Award size={24} color="#FFD700" />
-                        </View>
-                        <Text style={styles.achievementTitle}>10K Reps</Text>
-                        <Text style={styles.achievementDesc}>Complétez 10 000 répétitions</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity
-                        style={styles.achievementCard}
-                        onPress={() => router.push('/profile')}
-                      >
-                        <View style={styles.achievementIconContainer}>
-                          <Activity size={24} color="#648564" />
-                        </View>
-                        <Text style={styles.achievementTitle}>Série</Text>
-                        <Text style={styles.achievementDesc}>7 jours consécutifs</Text>
-                      </TouchableOpacity>
-                    </>
+                    // Auparavant deux faux trophées étaient affichés ici même sans aucune séance.
+                    <TouchableOpacity
+                      style={styles.achievementCard}
+                      onPress={() => router.push('/profile')}
+                    >
+                      <View style={styles.achievementIconContainer}>
+                        <Award size={24} color="#648564" />
+                      </View>
+                      <Text style={styles.achievementTitle}>Premier trophée</Text>
+                      <Text style={styles.achievementDesc}>Terminez une séance pour débloquer vos premiers trophées.</Text>
+                    </TouchableOpacity>
                   )}
                 </View>
               </Animated.View>
@@ -419,42 +343,43 @@ export default function HomeScreen() {
             </View>
           </ScrollView>
         </SafeAreaView>
-      </ImageBackground>
-    </View>
-  );
-}
-
-// Custom Dumbbell icon for the workout card
-function DumbbellIcon({ size, color }: { size: number, color: string }) {
-  return (
-    <View style={{ width: size, height: size, justifyContent: 'center', alignItems: 'center' }}>
-      <View style={{ 
-        width: size * 0.8, 
-        height: size * 0.2, 
-        backgroundColor: color,
-        borderRadius: size * 0.1,
-      }} />
-      <View style={{ 
-        position: 'absolute',
-        left: 0,
-        width: size * 0.25,
-        height: size * 0.5,
-        backgroundColor: color,
-        borderRadius: size * 0.1,
-      }} />
-      <View style={{ 
-        position: 'absolute',
-        right: 0,
-        width: size * 0.25,
-        height: size * 0.5,
-        backgroundColor: color,
-        borderRadius: size * 0.1,
-      }} />
+      </LinearGradient>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  startCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    padding: 14,
+    marginHorizontal: 24,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  startIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  startName: {
+    fontFamily: fonts.title,
+    fontSize: 17,
+    color: colors.text,
+  },
+  startMeta: {
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
   container: {
     flex: 1,
     backgroundColor: '#000',
@@ -774,8 +699,8 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   achievementTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 16,
-    fontWeight: '700',
     color: '#1A1A1A',
     marginBottom: 6,
   },
@@ -809,8 +734,8 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   progressCardTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 18,
-    fontWeight: '700',
     color: '#1A1A1A',
   },
   progressBarContainer: {

@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Dimensions, StatusBar, ImageBackground } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Dimensions, StatusBar } from 'react-native';
 import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
+import { heroGradient } from '@/constants/theme';
 import { Dumbbell, TrendingUp, Award, Smartphone } from 'lucide-react-native';
 import { getSession } from '../../components/SupabaseAuthService';
 
@@ -27,15 +28,8 @@ export default function Login() {
     <View style={styles.container}>
       <StatusBar barStyle="light-content" />
 
-      <ImageBackground
-        source={{ uri: 'https://i.imgur.com/LLAGAMj.jpg' }}
-        style={styles.backgroundImage}
-        resizeMode="cover"
-      >
-        <LinearGradient
-          colors={['rgba(0,0,0,0.4)', 'rgba(0,0,0,0.3)', 'rgba(0,0,0,0.75)']}
-          style={styles.overlay}
-        />
+      {/* Dégradé aux couleurs MyRep à la place d'une photo externe (Pexels/Imgur) : plus de fond vide hors ligne ni de droits incertains. */}
+      <LinearGradient colors={heroGradient} style={styles.backgroundImage}>
 
       <View style={styles.content}>
         <View style={styles.header}>
@@ -93,15 +87,12 @@ export default function Login() {
             <Text style={styles.loginButtonText}>Se connecter</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.guestButton}
-            onPress={() => router.replace('/(tabs)')}
-          >
-            <Text style={styles.guestButtonText}>Continuer sans compte</Text>
-          </TouchableOpacity>
+          {/* « Continuer sans compte » retiré : sans session, aucun écran ne pouvait charger ni
+              enregistrer de données (séances, historique, IA). Un vrai mode invité nécessiterait
+              un stockage local dédié — voir le plan d'amélioration. */}
         </View>
       </View>
-      </ImageBackground>
+      </LinearGradient>
     </View>
   );
 }

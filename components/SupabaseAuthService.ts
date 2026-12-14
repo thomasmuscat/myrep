@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+import * as Linking from 'expo-linking';
 import { supabase } from './SupabaseClient';
 import { Session, User } from '@supabase/supabase-js';
 
@@ -7,10 +9,17 @@ export interface AuthState {
   loading: boolean;
 }
 
-export const signUp = async (email: string, password: string) => {
+/**
+ * Crée le compte. Les informations de profil sont transmises en métadonnées :
+ * le trigger SQL `handle_new_user` crée la ligne `profiles` côté serveur, ce qui
+ * fonctionne même lorsque la confirmation d'e-mail est activée (pas de session).
+ * Renvoie `{ user, session }` (session = null si l'e-mail doit être confirmé).
+ */
+export const signUp = async (email: string, password: string, metadata?: Record<string, unknown>) => {
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
+    options: metadata ? { data: metadata } : undefined,
   });
 
   if (error) throw error;
@@ -33,9 +42,11 @@ export const signOut = async () => {
 };
 
 export const resetPassword = async (email: string) => {
-  const { error } = await supabase.auth.resetPasswordForEmail(email, {
-    redirectTo: 'myapp://auth/reset-password',
-  });
+  // Lien de l'e-mail : ouvre l'écran app/auth/reset-password (app native, ou la même page sur le web).
+  const redirectTo = Platform.OS === 'web' && typeof window !== 'undefined'
+    ? `${window.location.origin}/auth/reset-password`
+    : Linking.createURL('/auth/reset-password');
+  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
 
   if (error) throw error;
 };

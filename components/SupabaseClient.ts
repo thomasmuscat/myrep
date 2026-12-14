@@ -1,20 +1,40 @@
+import { AppState, Platform } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
-import 'react-native-url-polyfill/auto';
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '../constants/supabase';
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
-const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
+// Par défaut : le projet MyRep (constants/supabase.ts). Un fichier .env peut le remplacer.
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || SUPABASE_URL;
+const supabaseKey =
+  process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
+  SUPABASE_PUBLISHABLE_KEY;
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  throw new Error('Missing Supabase environment variables');
-}
+// Sur iOS/Android il n'existe pas de localStorage : sans `storage` explicite,
+// supabase-js ne persiste pas la session et l'utilisateur est déconnecté à
+// chaque relance de l'application. Sur le web, le localStorage par défaut suffit.
+const isWeb = Platform.OS === 'web';
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+export const supabase = createClient(supabaseUrl, supabaseKey, {
   auth: {
+    storage: isWeb ? undefined : AsyncStorage,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: false,
   },
 });
+
+// Le rafraîchissement automatique du jeton doit être suspendu en arrière-plan
+// et relancé au retour au premier plan (recommandation officielle Supabase pour React Native).
+if (!isWeb) {
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active') {
+      supabase.auth.startAutoRefresh();
+    } else {
+      supabase.auth.stopAutoRefresh();
+    }
+  });
+}
 
 export type Database = {
   public: {
@@ -101,6 +121,12 @@ export type Database = {
           notes: string | null;
           order_index: number;
           created_at: string;
+          // Colonnes ajoutées par la migration 20261213120000 (nullable / optionnelles)
+          weight_kg?: number | null;
+          technique_type?: string | null;
+          technique_params?: Record<string, number> | null;
+          linked_exercises?: unknown[] | null;
+          tempo?: string | null;
         };
         Insert: {
           id?: string;
@@ -111,6 +137,11 @@ export type Database = {
           rest_seconds?: number;
           notes?: string | null;
           order_index?: number;
+          weight_kg?: number | null;
+          technique_type?: string | null;
+          technique_params?: Record<string, number> | null;
+          linked_exercises?: unknown[] | null;
+          tempo?: string | null;
         };
         Update: {
           name?: string;

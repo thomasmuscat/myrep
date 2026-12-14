@@ -128,11 +128,10 @@ const styles = StyleSheet.create({
     marginBottom: 30,
   },
   headerTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 28,
-    fontWeight: 'bold',
     color: '#333',
     marginBottom: 10,
-    fontFamily: 'Inter-Bold',
   },
   headerSubtitle: {
     fontSize: 16,

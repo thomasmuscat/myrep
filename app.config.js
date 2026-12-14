@@ -1,51 +1,64 @@
+const BLUETOOTH_REASON =
+  'MyRep utilise le Bluetooth pour se connecter à votre boîtier et compter automatiquement vos répétitions.';
+
 export default {
   expo: {
-    name: "MyRep",
-    slug: "myrep-fitness-tracker",
-    version: "1.0.0",
-    orientation: "portrait",
-    icon: "./assets/images/icon.png",
-    scheme: "myapp",
-    userInterfaceStyle: "automatic",
-    newArchEnabled: true,
+    name: 'MyRep',
+    slug: 'myrep-fitness-tracker',
+    version: '1.0.0',
+    orientation: 'portrait',
+    icon: './assets/images/icon.png',
+    // Schéma d'URL de l'application (liens de réinitialisation du mot de passe, etc.).
+    // À déclarer dans Supabase : Authentication > URL Configuration > Redirect URLs.
+    scheme: 'myrep',
+    userInterfaceStyle: 'light',
     splash: {
-      image: "./assets/images/splash.png",
-      resizeMode: "contain",
-      backgroundColor: "#ffffff"
+      image: './assets/images/splash.png',
+      resizeMode: 'contain',
+      backgroundColor: '#ffffff',
     },
-    assetBundlePatterns: [
-      "**/*"
-    ],
+    assetBundlePatterns: ['**/*'],
     ios: {
-      supportsTablet: true,
-      bundleIdentifier: "com.myrep.fitnessapp"
+      supportsTablet: false,
+      bundleIdentifier: 'com.myrep.fitnessapp',
+      infoPlist: {
+        NSBluetoothAlwaysUsageDescription: BLUETOOTH_REASON,
+        NSBluetoothPeripheralUsageDescription: BLUETOOTH_REASON,
+      },
     },
     android: {
       adaptiveIcon: {
-        foregroundImage: "./assets/images/adaptive-icon.png",
-        backgroundColor: "#ffffff"
+        foregroundImage: './assets/images/adaptive-icon.png',
+        backgroundColor: '#ffffff',
       },
-      package: "com.myrep.fitnessapp"
+      package: 'com.myrep.fitnessapp',
     },
     web: {
-      bundler: "metro",
-      output: "single",
-      favicon: "./assets/images/favicon.png"
+      bundler: 'metro',
+      output: 'single',
+      favicon: './assets/images/favicon.png',
     },
-    plugins: ["expo-router"],
+    plugins: [
+      'expo-router',
+      'expo-font',
+      [
+        'react-native-ble-plx',
+        {
+          // Le boîtier n'est utilisé qu'application ouverte, pendant une séance.
+          isBackgroundEnabled: false,
+          modes: [],
+          bluetoothAlwaysPermission: BLUETOOTH_REASON,
+        },
+      ],
+    ],
     experiments: {
       typedRoutes: true,
-      tsconfigPaths: true
+      tsconfigPaths: true,
     },
     extra: {
       router: {
-        origin: false
+        origin: false,
       },
-      eas: {
-        projectId: "your-project-id"
-      },
-      DEEPSEEK_API_KEY: process.env.EXPO_PUBLIC_DEEPSEEK_API_KEY,
-      DEEPSEEK_API_URL: process.env.EXPO_PUBLIC_DEEPSEEK_API_URL || 'https://api.deepseek.com/v1'
-    }
-  }
+    },
+  },
 };

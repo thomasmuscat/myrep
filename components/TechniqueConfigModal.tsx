@@ -1,9 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView, TextInput } from 'react-native';
+import { View, Text, StyleSheet, Modal, TouchableOpacity, ScrollView } from 'react-native';
 import { X, Plus, Trash2 } from 'lucide-react-native';
-import { TechniqueType, trainingTechniques } from './TrainingTechniques';
+import { TechniqueType } from './TrainingTechniques';
 import { TechniqueParameters, Exercise } from './WorkoutStorage';
-import { exercisesList, getExercisesByCategory } from './ExerciseData';
+import { getExercisesByCategory } from './ExerciseData';
+
+/** Identifiant local temporaire (avant enregistrement en base). */
+const newLocalId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 interface TechniqueConfigModalProps {
   visible: boolean;
@@ -27,10 +30,11 @@ export default function TechniqueConfigModal({
   const [showExerciseSelector, setShowExerciseSelector] = useState(false);
   const [selectedMuscleGroup, setSelectedMuscleGroup] = useState('');
 
-  const technique = trainingTechniques.find(t => t.type === techniqueType);
 
   useEffect(() => {
     if (currentParams) {
+      // Synchronisation volontaire avec la sélection (valeurs par défaut de la technique).
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setParams(currentParams);
     } else {
       setParams({});
@@ -52,13 +56,12 @@ export default function TechniqueConfigModal({
 
   const addLinkedExercise = (exerciseData: any) => {
     const newExercise: Exercise = {
-      id: Date.now().toString(),
+      id: newLocalId(),
       name: exerciseData.name,
       sets: currentExercise.sets,
       reps: currentExercise.reps,
       weight: 0,
-      restTime: 0,
-      imageUrl: exerciseData.imageUrl
+      restTime: 0
     };
     setLinkedExercises([...linkedExercises, newExercise]);
     setShowExerciseSelector(false);
@@ -484,8 +487,8 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   modalTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 20,
-    fontWeight: 'bold',
     color: '#333',
   },
   closeButton: {
@@ -504,8 +507,8 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   configTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 18,
-    fontWeight: '600',
     color: '#333',
     marginBottom: 8,
   },

@@ -1,15 +1,12 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, Image, ActivityIndicator, KeyboardAvoidingView, Platform, Alert } from 'react-native';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, KeyboardAvoidingView, Platform, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, Send, Brain, Sparkles, Dumbbell, Clock, Calendar, Play } from 'lucide-react-native';
-import { router, useFocusEffect } from 'expo-router';
+import { ArrowLeft, Send, Sparkles, Dumbbell, Clock, Calendar, Play } from 'lucide-react-native';
+import { router } from 'expo-router';
 import Animated, { FadeInDown, FadeInUp, useAnimatedStyle, useSharedValue, withRepeat, withTiming, Easing } from 'react-native-reanimated';
 import { saveWorkout } from '../../components/WorkoutStorage';
-import PerformanceAnalyticsService from '../../components/PerformanceAnalyticsService';
 import { aiSubscriptionService } from '../../components/AISubscriptionService';
 import { getCurrentUser } from '../../components/SupabaseAuthService';
-import { createWorkout, addExerciseToWorkout } from '../../components/SupabaseWorkoutService';
-import { supabase } from '../../components/SupabaseClient';
 import { openAICoachingService } from '../../components/OpenAICoachingService';
 
 // Types pour les messages du chat
@@ -35,14 +32,15 @@ interface RecommendedWorkout {
   description: string;
   category: string;
   duration: number;
-  exercises: Array<{
+  exercises: {
     name: string;
     sets: number;
     reps: number;
     weight: number;
     restTime: number;
+    tempo?: string | null;
     notes?: string;
-  }>;
+  }[];
 }
 
 // Composant pour l'indicateur de frappe animé
@@ -95,6 +93,8 @@ const TypingIndicator = () => {
         true
       );
     }, 400);
+  // Intentionnel : valeurs animées stables / exécution au montage ou à chaque changement listé.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   
   const dot1Style = useAnimatedStyle(() => {
@@ -146,6 +146,7 @@ const extractWorkoutFromEdgeFunction = (text: string): RecommendedWorkout | null
         reps: typeof ex.reps === 'number' ? ex.reps : parseInt(ex.reps?.split('-')[0] || '10'),
         weight: ex.weight_kg || 0,
         restTime: ex.rest_seconds || 90,
+        tempo: typeof ex.tempo === 'string' ? ex.tempo : null,
         notes: ex.notes || '',
       })) || []
     };
@@ -285,13 +286,11 @@ export default function AiCoachScreen() {
   ]);
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
-  const [conversationHistory, setConversationHistory] = useState<Array<{role: 'system' | 'user' | 'assistant', content: string}>>([]);
   const [userId, setUserId] = useState<string | null>(null);
-  const [subscriptionPlan, setSubscriptionPlan] = useState<string>('free');
-  const [hasAIAccess, setHasAIAccess] = useState(false);
+  /** null tant que l'abonnement n'est pas chargé. */
+  const [hasAIAccess, setHasAIAccess] = useState<boolean | null>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
-  const scrollViewRef = useRef<ScrollView>(null);
-  const performanceService = useRef(PerformanceAnalyticsService.getInstance()).current;
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   // Suggestions rapides pour aider l'utilisateur
   const quickSuggestions: QuickSuggestion[] = [
@@ -310,12 +309,8 @@ export default function AiCoachScreen() {
         if (user) {
           setUserId(user.id);
 
-          const { data: profile } = await supabase
-            .from('user_profiles')
-            .select('*')
-            .eq('user_id', user.id)
-            .maybeSingle();
-
+          // La table `user_profiles` n'existe pas : le profil vient de `profiles` (+ profil étendu).
+          const profile = await openAICoachingService.getUserProfile();
           setUserProfile(profile);
 
           console.log('🔍 Chargement abonnement IA...');
@@ -323,7 +318,6 @@ export default function AiCoachScreen() {
 
           if (subscription && subscription.plan) {
             console.log('✅ Plan détecté:', subscription.plan.name);
-            setSubscriptionPlan(subscription.plan.name);
 
             const canUse = await aiSubscriptionService.canUseAI('session_generation');
             console.log('🤖 Accès IA:', canUse);
@@ -360,12 +354,6 @@ export default function AiCoachScreen() {
       }, 100);
     }
   }, [messages, isTyping]);
-
-  // Vérifier si un message contient un programme d'entraînement
-  const checkForWorkoutInMessage = (text: string): boolean => {
-    return text.includes('```json') && 
-           (text.includes('"exercises"') || text.includes('"name"') || text.includes('"duration"'));
-  };
 
   const parseUserRequest = (text: string): { duration: number, priority: string[], avoid: string[] } => {
     const lowerText = text.toLowerCase();
@@ -418,6 +406,16 @@ export default function AiCoachScreen() {
 
   const sendMessage = useCallback(async (text: string = inputText) => {
     if (!text.trim() || !userId) return;
+    if (hasAIAccess === false) {
+      // Le serveur refuserait de toute façon : on évite un appel inutile.
+      setMessages(prev => [...prev, {
+        id: Date.now().toString(),
+        type: 'ai',
+        text: 'La génération de séances par l\'IA est incluse dans l\'abonnement Pro.',
+        timestamp: new Date()
+      }]);
+      return;
+    }
 
     const userMessage: Message = {
       id: Date.now().toString(),
@@ -473,31 +471,29 @@ export default function AiCoachScreen() {
     } finally {
       setIsTyping(false);
     }
-  }, [inputText, userId, userProfile, performanceService]);
+  }, [inputText, userId, userProfile, hasAIAccess]);
 
   const saveRecommendedWorkout = async (workout: RecommendedWorkout) => {
     if (!userId) return;
 
     try {
-      const savedWorkout = await createWorkout(userId, {
+      // Une seule fonction d'écriture : la charge proposée par l'IA est désormais conservée.
+      await saveWorkout({
         name: workout.name,
         description: workout.description,
-        duration_minutes: workout.duration,
+        duration: workout.duration,
         category: workout.category,
         difficulty: 'intermediate',
-      });
-
-      for (let i = 0; i < workout.exercises.length; i++) {
-        const ex = workout.exercises[i];
-        await addExerciseToWorkout(savedWorkout.id, {
+        exercises: workout.exercises.map(ex => ({
           name: ex.name,
           sets: ex.sets,
           reps: ex.reps,
-          rest_seconds: ex.restTime,
+          weight: ex.weight,
+          restTime: ex.restTime,
+          tempo: ex.tempo ?? null,
           notes: ex.notes || '',
-          order_index: i,
-        });
-      }
+        })),
+      });
 
       const aiMessage: Message = {
         id: Date.now().toString(),
@@ -531,25 +527,23 @@ export default function AiCoachScreen() {
     if (!userId) return;
 
     try {
-      const savedWorkout = await createWorkout(userId, {
+      // Une seule fonction d'écriture : la charge proposée par l'IA est désormais conservée.
+      const savedWorkout = await saveWorkout({
         name: workout.name,
         description: workout.description,
-        duration_minutes: workout.duration,
+        duration: workout.duration,
         category: workout.category,
         difficulty: 'intermediate',
-      });
-
-      for (let i = 0; i < workout.exercises.length; i++) {
-        const ex = workout.exercises[i];
-        await addExerciseToWorkout(savedWorkout.id, {
+        exercises: workout.exercises.map(ex => ({
           name: ex.name,
           sets: ex.sets,
           reps: ex.reps,
-          rest_seconds: ex.restTime,
+          weight: ex.weight,
+          restTime: ex.restTime,
+          tempo: ex.tempo ?? null,
           notes: ex.notes || '',
-          order_index: i,
-        });
-      }
+        })),
+      });
 
       router.push(`/workout/${savedWorkout.id}`);
     } catch (error) {
@@ -725,8 +719,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   headerTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 18,
-    fontWeight: 'bold',
     color: '#333',
   },
   aiStatusContainer: {
@@ -906,8 +900,8 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   workoutRecommendationTitle: {
+    fontFamily: 'Ibrand',
     fontSize: 14,
-    fontWeight: '600',
     color: '#648564',
     marginLeft: 5,
   },
