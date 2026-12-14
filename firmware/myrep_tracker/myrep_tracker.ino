@@ -238,9 +238,16 @@ void setup() {
 
   publishStatus();
 
+  // Annonce : l'UUID du service (128 bits) prend presque toute la place (31 octets max) ;
+  // le nom « MyRep-XXXX » est donc envoyé dans la réponse au scan.
   NimBLEAdvertising *adv = NimBLEDevice::getAdvertising();
-  adv->addServiceUUID(SERVICE_UUID);
-  adv->setName(name.c_str());
+  NimBLEAdvertisementData advData;
+  advData.setFlags(BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP);
+  advData.addServiceUUID(NimBLEUUID(SERVICE_UUID));
+  adv->setAdvertisementData(advData);
+  NimBLEAdvertisementData scanData;
+  scanData.setName(name.c_str());
+  adv->setScanResponseData(scanData);
   adv->start();
 
   lastActivity = millis();

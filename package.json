@@ -14,7 +14,9 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "check": "npm run typecheck && npm run lint && npm test",
-    "start:dev-client": "expo start --dev-client"
+    "start:dev-client": "expo start --dev-client",
+    "build:android": "npx eas-cli@latest build --profile preview --platform android",
+    "build:android:dev": "npx eas-cli@latest build --profile development --platform android"
   },
   "dependencies": {
     "@expo-google-fonts/inter": "^0.4.3",
