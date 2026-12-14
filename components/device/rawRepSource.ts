@@ -1,0 +1,108 @@
+/**
+ * Relie le flux brut de l'accéléromètre (paquets Bluetooth ou simulateur) à l'algorithme de
+ * détection : un détecteur par série, amplitude de référence mémorisée par exercice.
+ */
+import { RepDetector, type AccelSample, type MovementVerdict } from './repDetector';
+import type { AccelPacket, RepEvent } from './protocol';
+import type { SetConfig } from './types';
+
+/** Où l'on garde l'amplitude de référence apprise pour chaque exercice (en mètres). */
+export interface ReferenceStore {
+  get(exerciseName: string): number | null;
+  set(exerciseName: string, romM: number): void;
+}
+
+export const memoryReferenceStore = (): ReferenceStore => {
+  const map = new Map<string, number>();
+  return {
+    get: (name) => {
+      const value = map.get(name.trim().toLowerCase());
+      return value && value > 0 ? value : null;
+    },
+    set: (name, rom) => void map.set(name.trim().toLowerCase(), rom),
+  };
+};
+
+/**
+ * Sens de l'effort selon l'exercice : pour un tirage vertical ou un exercice à la poulie haute,
+ * la charge (et le boîtier) DESCEND pendant l'effort.
+ */
+export function concentricDirectionFor(exerciseName: string): 1 | -1 {
+  const n = exerciseName.toLowerCase();
+  return /tirage (vertical|poitrine|nuque|haut)|pull ?down|lat ?pull|pushdown|push-down|poulie haute|extension.*poulie|triceps.*poulie|corde/.test(n)
+    ? -1
+    : 1;
+}
+
+export interface RawRepSourceOptions {
+  onRep: (event: RepEvent) => void;
+  store: ReferenceStore;
+}
+
+export class RawRepSource {
+  private detector: RepDetector | null = null;
+  private exerciseName: string | null = null;
+  private lastSequence: number | null = null;
+  /** Paquets perdus pendant la série en cours (liaison Bluetooth faible). */
+  lostPackets = 0;
+  private sampleListeners = new Set<(samples: AccelSample[]) => void>();
+  private verdictListeners = new Set<(verdict: MovementVerdict) => void>();
+
+  constructor(private options: RawRepSourceOptions) {}
+
+  /** Mesures brutes (mode labo). */
+  onSamples(listener: (samples: AccelSample[]) => void) {
+    this.sampleListeners.add(listener);
+    return () => void this.sampleListeners.delete(listener);
+  }
+
+  /** Décision prise pour chaque mouvement (mode labo). */
+  onVerdict(listener: (verdict: MovementVerdict) => void) {
+    this.verdictListeners.add(listener);
+    return () => void this.verdictListeners.delete(listener);
+  }
+
+  get isSetActive() {
+    return this.detector !== null;
+  }
+
+  startSet(config: SetConfig) {
+    const name = config.exerciseName;
+    this.exerciseName = name;
+    this.lostPackets = 0;
+    this.detector = new RepDetector({
+      concentricDirection: concentricDirectionFor(name),
+      referenceRomM: this.options.store.get(name),
+      onRep: (event) => this.options.onRep(event),
+      onVerdict: (verdict) => this.verdictListeners.forEach((l) => l(verdict)),
+      onReference: (rom) => this.options.store.set(name, rom),
+    });
+  }
+
+  /** Fin de série : une répétition encore en attente de confirmation est comptée maintenant. */
+  endSet() {
+    this.detector?.flush();
+    this.detector = null;
+  }
+
+  /** Oublie l'amplitude apprise pour cet exercice : elle sera réapprise sur les prochaines reps. */
+  resetReference(exerciseName: string | null = this.exerciseName) {
+    if (exerciseName) this.options.store.set(exerciseName, 0);
+  }
+
+  push(packet: AccelPacket) {
+    if (this.lastSequence !== null) {
+      const gap = (packet.sequence - this.lastSequence - 1 + 0x10000) & 0xffff;
+      if (gap > 0 && gap < 1000) this.lostPackets += gap;
+    }
+    this.lastSequence = packet.sequence;
+    const samples: AccelSample[] = packet.samples.map(([x, y, z], i) => ({
+      t: packet.firstSampleMs + i * packet.periodMs,
+      x,
+      y,
+      z,
+    }));
+    this.sampleListeners.forEach((l) => l(samples));
+    this.detector?.push(samples);
+  }
+}

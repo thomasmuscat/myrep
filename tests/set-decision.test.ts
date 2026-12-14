@@ -91,19 +91,25 @@ test('petits haltères : cran de 1 kg', () => {
 // --- Scénarios du simulateur → décision attendue ---------------------------------
 import { mock } from 'node:test';
 import { SimulatorTransport, type SimScenario } from '../components/device/simulatorTransport';
+import { RawRepSource, memoryReferenceStore } from '../components/device/rawRepSource';
 
 async function playScenario(scenario: SimScenario, target = 8, load = 80) {
+  // Chaîne complète : simulateur → paquets bruts → algorithme de détection → analyse.
   const sim = new SimulatorTransport();
   const events: RepEvent[] = [];
-  await sim.connect('simulator', { onRep: (e: RepEvent) => events.push(e), onStatus: () => {}, onDisconnect: () => {} } as never);
-  await sim.startSet({ exerciseName: 'Squat', targetReps: target, loadKg: load, tempo: null } as never);
+  const source = new RawRepSource({ store: memoryReferenceStore(), onRep: (e) => events.push(e) });
+  await sim.connect('simulator', { onRep: () => {}, onAccel: (p) => source.push(p), onStatus: () => {}, onDisconnected: () => {} });
+  const config = { exerciseName: 'Squat', targetReps: target, loadKg: load, tempo: null };
+  await sim.startSet(config);
+  source.startSet(config);
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     sim.runScenario(scenario);
-    for (let i = 0; i < 60; i++) mock.timers.tick(400);
+    for (let i = 0; i < 500; i++) mock.timers.tick(100);
   } finally {
     mock.timers.reset();
   }
+  source.endSet();
   return analyzeSet(events, { loadKg: load, source: 'simulator' })!;
 }
 

@@ -1,4 +1,4 @@
-# Protocole Bluetooth du boîtier MyRep — v1
+# Protocole Bluetooth du boîtier MyRep — v2
 
 Source de vérité côté application : `components/device/protocol.ts`.
 Implémentation de référence côté boîtier : `firmware/myrep_tracker/myrep_tracker.ino`.
@@ -6,9 +6,25 @@ Toute évolution doit modifier les trois fichiers et incrémenter la version.
 
 ## Principe
 
-Le boîtier (ESP32 + accéléromètre/gyroscope) **détecte lui-même les répétitions** et
-n'envoie qu'un paquet de 20 octets par répétition. Il ne diffuse jamais le flux brut de
-l'IMU : c'est indispensable pour l'autonomie d'une pile CR2032.
+Version 2 : le boîtier contient **un simple accéléromètre** et envoie ses **mesures brutes**
+(100 par seconde, par paquets de 10). L'application fait tout le travail d'analyse
+(`components/device/repDetector.ts`) : verticale, retournements, répétitions, demi-reps,
+amplitude, vitesse, gestes parasites. Le paquet RepEvent (v1) reste accepté pour un futur
+boîtier qui compterait lui-même.
+
+### AccelPacket (caractéristique `6d797265-7000-4000-8000-000000000005`, notify)
+
+| Octets | Type | Contenu |
+|---|---|---|
+| 0 | u8 | version (2) |
+| 1 | u8 | type (0x02) |
+| 2–3 | u16 | numéro de paquet (repère les pertes) |
+| 4–7 | u32 | horodatage de la première mesure (ms) |
+| 8 | u8 | nombre de mesures n (10) |
+| 9 | u8 | période entre deux mesures (ms) (10 = 100 Hz) |
+| 10… | n × 3 × i16 | x, y, z en milli-g |
+
+70 octets pour 10 mesures : MTU d'au moins 73 octets (l'application demande 185).
 
 ## Annonce
 
@@ -20,7 +36,8 @@ l'IMU : c'est indispensable pour l'autonomie d'une pile CR2032.
 | Élément | UUID | Propriétés |
 |---|---|---|
 | Service MyRep | `6d797265-7000-4000-8000-000000000001` | — |
-| RepEvent | `6d797265-7000-4000-8000-000000000002` | notify |
+| RepEvent (v1, facultatif) | `6d797265-7000-4000-8000-000000000002` | notify |
+| AccelPacket (v2) | `6d797265-7000-4000-8000-000000000005` | notify |
 | Control | `6d797265-7000-4000-8000-000000000003` | write (avec réponse) |
 | Status | `6d797265-7000-4000-8000-000000000004` | read, notify |
 | Battery Service (SIG) | `0x180F` / niveau `0x2A19` | read, notify |

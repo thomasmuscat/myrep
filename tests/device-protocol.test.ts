@@ -1,5 +1,6 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { RawRepSource, memoryReferenceStore } from '../components/device/rawRepSource';
 import {
   REP_FLAGS,
   base64ToBytes,
@@ -10,6 +11,9 @@ import {
   ControlOpcode,
   parseTempo,
   tempoAdherence,
+  encodeAccelPacket,
+  decodeAccelPacket,
+  ACCEL_HEADER_LENGTH,
   REP_PACKET_LENGTH,
 } from '../components/device/protocol';
 import { SimulatorTransport } from '../components/device/simulatorTransport';
@@ -69,20 +73,39 @@ test('respect du tempo', () => {
   assert.ok(tempoAdherence({ eccentricMs: 600, concentricMs: 3000 }, target) < 30);
 });
 
-test('simulateur : mêmes paquets que le boîtier, et rien hors série', async () => {
-  const sim = new SimulatorTransport();
+test('paquet de mesures brutes : encodage puis décodage identiques (au milli-g près)', () => {
+  const packet = {
+    sequence: 65535,
+    firstSampleMs: 123456,
+    periodMs: 10,
+    samples: [[0.012, -0.98, 0.21], [1.5, -2.25, 0]] as [number, number, number][],
+  };
+  const bytes = encodeAccelPacket(packet);
+  assert.equal(bytes.length, ACCEL_HEADER_LENGTH + 12);
+  assert.deepEqual(decodeAccelPacket(bytes), packet);
+});
+
+test('simulateur → données brutes → algorithme : les reps sont comptées, et rien hors série', async () => {
   const reps: number[] = [];
-  await sim.connect('simulator', { onRep: (e) => reps.push(e.index), onStatus: () => {}, onDisconnected: () => {} });
+  const source = new RawRepSource({ store: memoryReferenceStore(), onRep: (e) => reps.push(e.index) });
+  const sim = new SimulatorTransport();
+  await sim.connect('simulator', { onRep: () => {}, onAccel: (p) => source.push(p), onStatus: () => {}, onDisconnected: () => {} });
 
   sim.simulateRep('good');
-  assert.deepEqual(reps, [], 'aucune rep sans START_SET');
+  assert.equal(sim.isAutoRunning, false, 'aucun mouvement sans START_SET');
 
-  await sim.startSet({ exerciseName: 'Squat', targetReps: 5, loadKg: 80, tempo: '3-0-1-0' });
-  sim.simulateRep('good');
-  sim.simulateRep('partial');
-  assert.deepEqual(reps, [1, 2]);
-
-  await sim.endSet();
-  sim.simulateRep('good');
-  assert.deepEqual(reps, [1, 2], 'plus de rep après END_SET');
+  const config = { exerciseName: 'Squat', targetReps: 5, loadKg: 80, tempo: '3-0-1-0' };
+  await sim.startSet(config);
+  source.startSet(config);
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    sim.simulateRep('good');
+    sim.simulateRep('good');
+    sim.simulateRep('partial');
+    for (let i = 0; i < 200; i++) mock.timers.tick(100);
+  } finally {
+    mock.timers.reset();
+  }
+  source.endSet();
+  assert.deepEqual(reps, [1, 2, 3]);
 });

@@ -1,32 +1,41 @@
 # Firmware du boîtier MyRep
 
-`myrep_tracker/myrep_tracker.ino` est un firmware **de référence** qui implémente le
-protocole Bluetooth attendu par l'application (voir `docs/protocole-ble.md`).
+`myrep_tracker/myrep_tracker.ino` est un firmware **volontairement simple** : il lit un
+accéléromètre 3 axes 100 fois par seconde et envoie les mesures brutes au téléphone en
+Bluetooth, par paquets de 10. **Tout le reste est fait par l'application** (comptage des
+répétitions, demi-reps, amplitude, vitesse, mouvements parasites) : on améliore l'algorithme
+sans jamais reflasher le boîtier.
 
-État : écrit pour correspondre exactement à l'application, **pas encore validé sur le
-boîtier réel**. Les seuils de détection (section RÉGLAGES) devront être ajustés sur prototype.
+État : écrit pour correspondre exactement à l'application (`components/device/protocol.ts`),
+**pas encore validé sur le boîtier réel**.
 
-## Matériel visé
+## Matériel
 
-- ESP32-C3 (ou ESP32 classique) — Arduino core 3.x
-- IMU MPU-6050 en I2C (adresse 0x68). Pour un autre capteur (BMI270, LSM6DS3…), seule la
-  section « IMU » est à remplacer.
-- LED d'état, pont diviseur pour mesurer la pile.
+- ESP32-C3 (ou ESP32 classique), Arduino core 3.x.
+- Un accéléromètre 3 axes en I2C. Trois capteurs courants sont prêts : **ADXL345**,
+  **MPU-6050/6500** (seul l'accéléromètre est utilisé), **LIS3DH**.
+  Il suffit de garder la bonne ligne `#define SENSOR_…` en haut du fichier.
+- Câblage I2C : SDA, SCL, 3,3 V, GND (broches I2C par défaut de la carte).
 
-## Compilation
+## Compilation (une seule fois)
 
-1. Arduino IDE ou PlatformIO, carte « ESP32C3 Dev Module ».
-2. Bibliothèque : **NimBLE-Arduino** (h2zero), version 1.4 ou plus.
-3. Téléverser, puis dans l'app : Boîtier MyRep › Bluetooth › Rechercher.
+1. Arduino IDE › Préférences › URL de cartes : ajouter les cartes ESP32 (Espressif), puis
+   Gestionnaire de cartes › « esp32 ».
+2. Gestionnaire de bibliothèques : **NimBLE-Arduino** (h2zero), version 2.x.
+3. Carte « ESP32C3 Dev Module », choisir le port USB, Téléverser.
+
+## Fixation
+
+Le boîtier doit être **fixé rigidement** (sur la barre, la poignée ou le haltère). Peu importe
+son orientation : l'application retrouve la verticale toute seule, à condition que le boîtier
+soit immobile une demi-seconde avant la première répétition.
 
 ## Vérifier sans l'application
 
-Avec nRF Connect (iOS/Android) : se connecter à `MyRep-XXXX`, écrire `01 00 0A` dans la
-caractéristique Control (début de série, 10 reps), s'abonner à RepEvent puis bouger le
-boîtier : un paquet de 20 octets doit arriver à chaque répétition.
+Avec nRF Connect (iOS/Android) : se connecter à `MyRep-XXXX`, s'abonner à la caractéristique
+`…0005` : un paquet de 70 octets arrive toutes les 100 ms.
 
 ## Point d'attention : l'alimentation
 
-Une CR2032 délivre mal les pics de courant de la radio de l'ESP32. Mesurer la consommation
-réelle sur prototype ; un nRF52 ou une petite batterie LiPo rechargeable sont des alternatives
-si l'autonomie est insuffisante.
+L'envoi continu (10 paquets/s) consomme plus qu'un envoi par répétition. Prévoir une petite
+batterie LiPo rechargeable plutôt qu'une pile bouton, et mesurer l'autonomie sur prototype.

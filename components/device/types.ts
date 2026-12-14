@@ -1,4 +1,4 @@
-import type { DeviceStatus, RepEvent } from './protocol';
+import type { AccelPacket, DeviceStatus, RepEvent } from './protocol';
 
 export type TransportKind = 'ble' | 'simulator';
 
@@ -25,7 +25,10 @@ export interface SetConfig {
 }
 
 export interface TransportCallbacks {
+  /** Répétition comptée par le boîtier lui-même (protocole v1). */
   onRep: (event: RepEvent) => void;
+  /** Mesures brutes de l'accéléromètre (protocole v2) : l'application compte elle-même. */
+  onAccel: (packet: AccelPacket) => void;
   onStatus: (status: DeviceStatus) => void;
   onDisconnected: (reason?: string) => void;
 }

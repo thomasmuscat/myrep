@@ -50,7 +50,7 @@ npm run check   # TypeScript + ESLint + tests
 | Dossier | Contenu |
 |---|---|
 | `app/` | Écrans (routage par fichiers expo-router) |
-| `components/device/` | Protocole BLE, transport Bluetooth réel, simulateur, analyse des séries |
+| `components/device/` | Protocole BLE, détection des reps depuis l'accéléromètre, simulateur, analyse et décision |
 | `components/` | Accès aux données (séances, historique, profil, IA, Power Index), composants |
 | `constants/theme.ts` | Couleurs et polices de l'application (Ibrand pour logo et titres, Inter pour le texte) |
 | `supabase/migrations/` | Schéma de la base (à appliquer dans l'ordre) |
@@ -61,21 +61,32 @@ npm run check   # TypeScript + ESLint + tests
 
 ## Analyse du boîtier (le cœur de MyRep)
 
-Après chaque série, trois étages travaillent ensemble :
+Le boîtier est un **simple accéléromètre** qui envoie ses mesures brutes (100/s). Toute l'analyse
+est dans l'application, en quatre étages :
 
-1. **Mesure** — `components/device/setAnalysis.ts` : vitesse de chaque répétition, perte de vitesse,
-   amplitude, demi-répétitions, rebonds, balancements, tempo, puissance, qualité.
-2. **Décision** — `components/device/setDecision.ts` : règles fixes de l'entraînement basé sur la vitesse
-   (fin de série qui ralentit → charge trop lourde ; objectif manqué → baisser ; demi-répétitions →
-   technique ; vitesse stable sur toutes les séries → monter). Fonctionne pour toutes les formules,
-   sans connexion. Les seuils sont regroupés dans `THRESHOLDS`, à ajuster avec le vrai boîtier.
-3. **Coach IA** (Premium) — Claude reçoit la courbe de vitesse, les séries précédentes, la dernière séance
-   et la décision du moteur ; il l'explique ou la nuance, sans jamais proposer plus lourd que le moteur
-   quand celui-ci conseille de garder ou de baisser.
+1. **Détection** — `components/device/repDetector.ts` : verticale (gravité), vitesse sans dérive
+   (filtre passe-haut à phase nulle), retournements placés sur les pauses ou les pics
+   d'accélération, puis mesure de chaque montée : répétition, demi-répétition ou geste parasite
+   ignoré. L'amplitude de chaque exercice s'apprend toute seule. Réglages : `DETECTOR_SETTINGS`.
+2. **Mesure de série** — `components/device/setAnalysis.ts` : vitesse de chaque rep, perte de
+   vitesse, amplitude, demi-reps, rebonds, balancements, tempo, puissance, qualité.
+3. **Décision** — `components/device/setDecision.ts` : règles fixes (fin de série qui ralentit →
+   trop lourd ; objectif manqué → baisser ; demi-reps → technique ; rapide sur toutes les séries →
+   monter). Toutes les formules, sans connexion. Seuils : `THRESHOLDS`.
+4. **Coach IA** (Premium) — Claude reçoit tout et explique ou nuance, sans jamais proposer plus
+   lourd que le moteur quand celui-ci conseille de garder ou de baisser.
 
-Pour tester sans boîtier : connecter le **simulateur**, puis « Jouer une série type » (série facile,
-fin de série qui ralentit, demi-répétitions, charge trop lourde). Les séances au simulateur sont des
-séances de test : rien n'est enregistré (ni historique, ni statistiques, ni Power Index).
+Tests : `components/device/rawSignal.ts` génère des données d'accéléromètre réalistes (bruit,
+boîtier penché, rebonds, gestes parasites) ; `tests/rep-detector.test.ts` vérifie le comptage,
+la vitesse (±12 %), les demi-reps, le rebond, le tempo lent, sur 12 séries tirées au hasard.
+
+**Mode labo** (Boîtier › Mode labo) : enregistrer une vraie série, annoter ce que tu as fait (rep,
+demi-rep, parasite), comparer avec l'algorithme et exporter le fichier. Les fichiers placés dans
+`tests/recordings/` sont rejoués automatiquement par `npm test`.
+
+Sans boîtier : le **simulateur** produit des données brutes réalistes qui passent par le même
+algorithme (séries types : facile, fin qui ralentit, demi-reps, trop lourd). Les séances au
+simulateur sont des séances de test : rien n'est enregistré.
 
 ## Supabase
 

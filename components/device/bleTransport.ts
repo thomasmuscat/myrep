@@ -13,6 +13,7 @@ import {
   ControlOpcode,
   base64ToBytes,
   bytesToBase64,
+  decodeAccelPacket,
   decodeRepEvent,
   decodeStatus,
   encodeControl,
@@ -148,7 +149,8 @@ export class BleTransport implements DeviceTransport {
     const device = await manager.connectToDevice(deviceId, { timeout: 10_000 });
     await device.discoverAllServicesAndCharacteristics();
     if (Platform.OS === 'android') {
-      await device.requestMTU(64).catch(() => device);
+      // 70 octets par paquet de mesures brutes (+ 3 d'en-tête ATT).
+      await device.requestMTU(185).catch(() => device);
     }
     this.device = device;
 
@@ -171,6 +173,14 @@ export class BleTransport implements DeviceTransport {
           callbacks.onRep(decodeRepEvent(base64ToBytes(characteristic.value)));
         } catch (e) {
           console.warn('[BLE] paquet RepEvent invalide', e);
+        }
+      }),
+      device.monitorCharacteristicForService(UUIDS.service, UUIDS.rawAccel, (error, characteristic) => {
+        if (error || !characteristic?.value) return;
+        try {
+          callbacks.onAccel(decodeAccelPacket(base64ToBytes(characteristic.value)));
+        } catch (e) {
+          console.warn('[BLE] paquet de mesures invalide', e);
         }
       }),
       device.monitorCharacteristicForService(UUIDS.service, UUIDS.status, (error, characteristic) => {

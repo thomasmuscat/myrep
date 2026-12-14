@@ -1,12 +1,15 @@
 /**
  * Boîtier virtuel pour tester l'application à la main, sans matériel.
  *
- * Il passe par EXACTEMENT le même chemin que le vrai boîtier : chaque rep simulée est
- * encodée en paquet binaire de 20 octets puis décodée par `decodeRepEvent`, comme si elle
- * arrivait en Bluetooth. Les données produites sont marquées « simulateur » partout dans
- * l'application et ne sont jamais enregistrées dans le Power Index.
+ * Il se comporte exactement comme le vrai boîtier : il envoie des mesures BRUTES d'accéléromètre
+ * (100 par seconde, par paquets de 10, encodées puis décodées comme en Bluetooth). Ces mesures sont
+ * générées à partir de mouvements réalistes (répétitions, demi-reps, rebond, gestes parasites,
+ * bruit du capteur) et passent par le même algorithme de détection que le vrai boîtier.
+ * Les données produites sont marquées « simulateur » partout dans l'application.
  */
-import { ControlOpcode, DeviceState, REP_FLAGS, decodeRepEvent, encodeRepEvent, parseTempo } from './protocol';
+import { ControlOpcode, DeviceState, decodeAccelPacket, encodeAccelPacket, ACCEL_SAMPLES_PER_PACKET } from './protocol';
+import { generateSignal, type RepSpec, type SegmentSpec } from './rawSignal';
+import type { AccelSample } from './repDetector';
 import type {
   Availability,
   ConnectedDevice,
@@ -34,14 +37,22 @@ export const SIMULATED_DEVICE: DiscoveredDevice = {
   rssi: -55,
 };
 
+/** Amplitude simulée d'une rep complète (m). */
+const FULL_ROM = 0.45;
+const PERIOD_MS = 10;
+
 export class SimulatorTransport implements DeviceTransport {
   readonly kind = 'simulator' as const;
   private callbacks: TransportCallbacks | null = null;
   private set: SetConfig | null = null;
-  private repIndex = 0;
-  private startedAt = Date.now();
   private battery = 92;
-  private autoTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Horloge du boîtier virtuel (ms) et file des mesures à envoyer. */
+  private clockMs = 0;
+  private queue: AccelSample[] = [];
+  private sequence = 0;
+  private streamTimer: ReturnType<typeof setTimeout> | null = null;
+  private seed = 1;
+  private repsSent = 0;
   /** Dernière commande reçue — affichée dans l'écran de test. */
   lastCommand: ControlOpcode | null = null;
 
@@ -63,9 +74,8 @@ export class SimulatorTransport implements DeviceTransport {
   async connect(_deviceId: string, callbacks: TransportCallbacks): Promise<ConnectedDevice> {
     await new Promise((r) => setTimeout(r, 400));
     this.callbacks = callbacks;
-    this.startedAt = Date.now();
-    callbacks.onStatus({ version: 1, batteryPercent: this.battery, state: DeviceState.Idle });
-    return { ...SIMULATED_DEVICE, transport: 'simulator', firmwareRevision: 'sim-1.0.0', batteryPercent: this.battery };
+    callbacks.onStatus({ version: 2, batteryPercent: this.battery, state: DeviceState.Idle });
+    return { ...SIMULATED_DEVICE, transport: 'simulator', firmwareRevision: 'sim-2.0.0', batteryPercent: this.battery };
   }
 
   async disconnect() {
@@ -78,8 +88,8 @@ export class SimulatorTransport implements DeviceTransport {
     this.lastCommand = ControlOpcode.StartSet;
     this.stopAuto();
     this.set = config;
-    this.repIndex = 0;
-    this.callbacks?.onStatus({ version: 1, batteryPercent: this.battery, state: DeviceState.SetActive });
+    this.repsSent = 0;
+    this.callbacks?.onStatus({ version: 2, batteryPercent: this.battery, state: DeviceState.SetActive });
   }
 
   async endSet() {
@@ -87,14 +97,11 @@ export class SimulatorTransport implements DeviceTransport {
     this.stopAuto();
     this.set = null;
     this.battery = Math.max(5, this.battery - 1);
-    this.callbacks?.onStatus({ version: 1, batteryPercent: this.battery, state: DeviceState.Idle });
+    this.callbacks?.onStatus({ version: 2, batteryPercent: this.battery, state: DeviceState.Idle });
   }
 
   async calibrate() {
     this.lastCommand = ControlOpcode.Calibrate;
-    this.callbacks?.onStatus({ version: 1, batteryPercent: this.battery, state: DeviceState.Calibrating });
-    await new Promise((r) => setTimeout(r, 1500));
-    this.callbacks?.onStatus({ version: 1, batteryPercent: this.battery, state: DeviceState.Idle });
   }
 
   async identify() {
@@ -106,132 +113,103 @@ export class SimulatorTransport implements DeviceTransport {
   }
 
   get isAutoRunning() {
-    return this.autoTimer !== null;
+    return this.streamTimer !== null;
   }
 
-  /** Simule une répétition. Sans série active (pas de START_SET), rien n'est émis, comme le vrai boîtier. */
-  simulateRep(kind: SimulatedRepKind = 'good') {
-    if (!this.callbacks || !this.set) return;
-    this.repIndex += 1;
+  // ---------------------------------------------------------------------------
+  // Mouvements simulés
+  // ---------------------------------------------------------------------------
 
-    // Perte de vitesse typique d'une série : ~4 % par rep.
-    const fatigue = 1 - 0.04 * (this.repIndex - 1);
-    const noise = () => 1 + (Math.random() - 0.5) * 0.08;
-
-    let meanVelocity = Math.max(0.12, this.baseVelocity() * fatigue * noise());
-    let romPercent = 98 + Math.random() * 4;
-    let flags = 0;
-    let eccentricFactor = 1;
-
-    if (kind === 'slow') {
-      meanVelocity *= 0.6;
-    } else if (kind === 'partial') {
-      romPercent = 62 + Math.random() * 12;
-      flags |= REP_FLAGS.partial;
-    } else if (kind === 'bounce') {
-      eccentricFactor = 0.45;
-      flags |= REP_FLAGS.bounce;
-    }
-    this.emit(meanVelocity, romPercent, flags, eccentricFactor);
-  }
-
-  /** Vitesse de référence d'une rep fraîche à cette charge (m/s). */
+  /** Vitesse moyenne de montée d'une rep fraîche à cette charge (m/s). */
   private baseVelocity() {
     const load = this.set?.loadKg ?? 0;
     return load > 0 ? Math.max(0.35, 0.9 - load / 250) : 0.85;
   }
 
-  /** Encode puis décode un paquet, exactement comme un paquet reçu en Bluetooth. */
-  private emit(meanVelocity: number, romPercent: number, flags: number, eccentricFactor = 1) {
-    if (!this.callbacks || !this.set) return;
-    const tempo = parseTempo(this.set.tempo);
-    const noise = () => 1 + (Math.random() - 0.5) * 0.08;
-    const v = Math.max(0.12, meanVelocity);
-    const concentricMs = tempo && tempo.concentric > 0.5 ? tempo.concentric * 1000 : (0.45 / v) * 1000;
-    const packet = encodeRepEvent({
-      index: this.repIndex,
-      deviceTimeMs: Date.now() - this.startedAt,
-      concentricMs,
-      eccentricMs: (tempo?.eccentric ?? 2) * 1000 * noise() * eccentricFactor,
-      pauseMs: ((tempo?.bottomPause ?? 0) + (tempo?.topPause ?? 0)) * 1000,
-      meanVelocity: v,
-      peakVelocity: v * (1.35 + Math.random() * 0.1),
-      romPercent,
-      flags,
-    });
-    this.callbacks.onRep(decodeRepEvent(packet));
+  private repSpec(velocity: number, extra: Partial<RepSpec> = {}): RepSpec {
+    const amplitudeM = extra.amplitudeM ?? FULL_ROM;
+    return { kind: 'rep', amplitudeM, eccentricS: 1.4, concentricS: amplitudeM / Math.max(0.12, velocity), topPauseS: 0.5, ...extra };
   }
 
-  /**
-   * Joue une série type complète (une rep toutes les 0,4 s) pour tester l'analyse :
-   * facile, fin de série qui ralentit, demi-répétitions, ou charge trop lourde.
-   */
+  /** Une répétition (bouton « Rep propre », « Rep lente »…). */
+  simulateRep(kind: SimulatedRepKind = 'good') {
+    if (!this.set) return;
+    const fatigue = 1 - 0.04 * this.repsSent;
+    const v = this.baseVelocity() * fatigue;
+    const spec =
+      kind === 'slow' ? this.repSpec(v * 0.6)
+      : kind === 'partial' ? this.repSpec(v, { amplitudeM: FULL_ROM * 0.5 })
+      : kind === 'bounce' ? this.repSpec(v, { bounce: true })
+      : this.repSpec(v);
+    this.play([spec]);
+  }
+
+  /** Joue une série type complète, en temps réel, pour tester l'analyse et le coach. */
   runScenario(scenario: SimScenario) {
     if (!this.set) return;
-    this.stopAuto();
     const target = this.set.targetReps > 0 ? this.set.targetReps : 8;
     const base = this.baseVelocity();
-    const jitter = () => 1 + (Math.random() - 0.5) * 0.03;
-
-    const reps: { v: number; rom: number; flags: number }[] = [];
+    const reps: SegmentSpec[] = [];
     const count = scenario === 'too_heavy' ? Math.max(1, target - 3) : target;
     for (let i = 0; i < count; i++) {
       const fromEnd = count - 1 - i;
-      let v = base;
-      let rom = 98 + Math.random() * 3;
-      let flags = 0;
-      if (scenario === 'easy') {
-        v = base * 1.15 * (1 - 0.007 * i);
-      } else if (scenario === 'grinding') {
-        v = fromEnd === 0 ? base * 0.5 : fromEnd === 1 ? base * 0.6 : fromEnd === 2 ? base * 0.74 : base * (1 - 0.02 * i);
+      if (scenario === 'easy') reps.push(this.repSpec(base * 1.15 * (1 - 0.007 * i)));
+      else if (scenario === 'grinding') {
+        const f = fromEnd === 0 ? 0.5 : fromEnd === 1 ? 0.6 : fromEnd === 2 ? 0.74 : 1 - 0.02 * i;
+        reps.push(this.repSpec(base * f));
       } else if (scenario === 'partial') {
-        v = base * (1 - 0.02 * i);
-        if (i >= Math.floor(count * 0.5)) {
-          rom = 60 + Math.random() * 10;
-          flags = REP_FLAGS.partial;
-        }
+        reps.push(this.repSpec(base * (1 - 0.02 * i), i >= Math.floor(count * 0.5) ? { amplitudeM: FULL_ROM * 0.55 } : {}));
       } else {
-        v = base * 0.8 * (1 - 0.12 * i);
+        reps.push(this.repSpec(base * 0.8 * (1 - 0.12 * i)));
       }
-      reps.push({ v: v * jitter(), rom, flags });
     }
-
-    let i = 0;
-    const tick = () => {
-      if (!this.set || i >= reps.length) {
-        this.autoTimer = null;
-        return;
-      }
-      const r = reps[i++];
-      this.repIndex += 1;
-      this.emit(r.v, r.rom, r.flags);
-      this.autoTimer = setTimeout(tick, 400);
-    };
-    this.autoTimer = setTimeout(tick, 300);
+    // Sortir et reposer la barre : des gestes que l'algorithme doit ignorer.
+    this.play([{ kind: 'rerack', durationS: 1.2 }, ...reps, { kind: 'rerack', durationS: 1.2 }]);
   }
 
-  /** Enchaîne automatiquement les reps au rythme du tempo jusqu'à l'objectif. */
+  /** Série automatique : reps régulières jusqu'à l'objectif, les deux dernières plus lentes. */
   startAuto() {
-    if (!this.set || this.autoTimer) return;
-    const tempo = parseTempo(this.set.tempo);
-    const repDuration = tempo
-      ? (tempo.eccentric + tempo.bottomPause + Math.max(0.6, tempo.concentric) + tempo.topPause) * 1000
-      : 2500;
+    if (!this.set) return;
     const target = this.set.targetReps > 0 ? this.set.targetReps : 10;
-
-    const tick = () => {
-      if (!this.set || this.repIndex >= target) {
-        this.autoTimer = null;
-        return;
-      }
-      this.simulateRep(this.repIndex >= target - 2 ? 'slow' : 'good');
-      this.autoTimer = setTimeout(tick, repDuration);
-    };
-    this.autoTimer = setTimeout(tick, 600);
+    const base = this.baseVelocity();
+    this.play(Array.from({ length: target }, (_, i) => this.repSpec(base * (i >= target - 2 ? 0.65 : 1 - 0.03 * i))));
   }
 
   stopAuto() {
-    if (this.autoTimer) clearTimeout(this.autoTimer);
-    this.autoTimer = null;
+    if (this.streamTimer) clearTimeout(this.streamTimer);
+    this.streamTimer = null;
+    this.queue = [];
+  }
+
+  /** Génère les mesures brutes des mouvements et les ajoute à la file d'envoi. */
+  private play(segments: SegmentSpec[]) {
+    const needsRest = this.queue.length === 0;
+    const { samples } = generateSignal(
+      [...(needsRest ? [{ kind: 'rest', durationS: 0.8 } as SegmentSpec] : []), ...segments, { kind: 'rest', durationS: 0.8 }],
+      { seed: this.seed++, rateHz: 1000 / PERIOD_MS },
+    );
+    const offset = this.queue.length ? this.queue[this.queue.length - 1].t + PERIOD_MS : this.clockMs;
+    this.queue.push(...samples.map((s) => ({ ...s, t: s.t + offset })));
+    this.repsSent += segments.filter((s) => s.kind === 'rep').length;
+    if (!this.streamTimer) this.stream();
+  }
+
+  /** Envoie la file au rythme réel : un paquet de 10 mesures toutes les 100 ms. */
+  private stream() {
+    const batch = this.queue.splice(0, ACCEL_SAMPLES_PER_PACKET);
+    if (batch.length === 0 || !this.callbacks) {
+      this.streamTimer = null;
+      return;
+    }
+    this.clockMs = batch[batch.length - 1].t + PERIOD_MS;
+    const packet = encodeAccelPacket({
+      sequence: this.sequence++ & 0xffff,
+      firstSampleMs: batch[0].t,
+      periodMs: PERIOD_MS,
+      samples: batch.map((s) => [s.x, s.y, s.z]),
+    });
+    // Même décodage que pour un paquet reçu en Bluetooth.
+    this.callbacks.onAccel(decodeAccelPacket(packet));
+    this.streamTimer = setTimeout(() => this.stream(), batch.length * PERIOD_MS);
   }
 }

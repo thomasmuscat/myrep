@@ -158,8 +158,20 @@ export default function ConnectDeviceScreen() {
                 />
               </View>
               <Text style={styles.hint}>
-                Calibrer : effectuez deux répétitions complètes à vide, le boîtier enregistre votre amplitude de référence.
+                Pas besoin de calibrer : l'application apprend toute seule l'amplitude de chaque exercice sur tes premières
+                répétitions complètes. « Calibrer » lui fait réapprendre celle de l'exercice en cours.
               </Text>
+              <TouchableOpacity
+                style={styles.labButton}
+                onPress={() => router.push('/workout/lab')}
+                accessibilityRole="button"
+              >
+                <FlaskConical size={18} color={colors.primary} />
+                <View style={styles.labText}>
+                  <Text style={styles.labTitle}>Mode labo</Text>
+                  <Text style={styles.labHint}>Enregistrer des séries et vérifier le comptage de l'algorithme</Text>
+                </View>
+              </TouchableOpacity>
             </View>
           </>
         ) : (
@@ -242,6 +254,20 @@ function ActionButton({
 }
 
 const styles = StyleSheet.create({
+  labButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginTop: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.primarySoft,
+    backgroundColor: colors.surface,
+  },
+  labText: { flex: 1 },
+  labTitle: { fontFamily: fonts.semibold, fontSize: 15, color: colors.text },
+  labHint: { fontFamily: fonts.regular, fontSize: 13, color: colors.textSecondary },
   container: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },
   header: {

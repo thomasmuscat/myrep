@@ -10,6 +10,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { BleTransport } from './bleTransport';
 import { SimulatorTransport, SIMULATED_DEVICE } from './simulatorTransport';
 import { DeviceState, type RepEvent } from './protocol';
+import { RawRepSource, type ReferenceStore } from './rawRepSource';
 import type {
   Availability,
   ConnectedDevice,
@@ -21,6 +22,25 @@ import type {
 } from './types';
 
 const STORAGE_KEY = 'myrep.device.v1';
+const REFERENCE_KEY = 'myrep.rom.v1';
+
+/** Amplitudes de référence apprises, par exercice : en mémoire, sauvegardées sur le téléphone. */
+function persistentReferenceStore(): ReferenceStore {
+  let values: Record<string, number> = {};
+  AsyncStorage.getItem(REFERENCE_KEY)
+    .then((raw) => {
+      if (raw) values = { ...JSON.parse(raw), ...values };
+    })
+    .catch(() => undefined);
+  const key = (name: string) => name.trim().toLowerCase();
+  return {
+    get: (name) => (values[key(name)] > 0 ? values[key(name)] : null),
+    set: (name, rom) => {
+      values = { ...values, [key(name)]: rom };
+      AsyncStorage.setItem(REFERENCE_KEY, JSON.stringify(values)).catch(() => undefined);
+    },
+  };
+}
 const SCAN_TIMEOUT_MS = 8000;
 
 export interface DeviceSnapshot {
@@ -49,6 +69,11 @@ class DeviceManagerImpl {
   private listeners = new Set<() => void>();
   private repListeners = new Set<RepListener>();
   private restored = false;
+  /** Comptage des répétitions à partir des mesures brutes de l'accéléromètre. */
+  readonly raw = new RawRepSource({
+    store: persistentReferenceStore(),
+    onRep: (event) => this.repListeners.forEach((l) => l(event, this.snapshot.mode)),
+  });
 
   // --- état observable -----------------------------------------------------
 
@@ -158,6 +183,7 @@ class DeviceManagerImpl {
     try {
       const device = await transport.connect(deviceId, {
         onRep: (event) => this.repListeners.forEach((l) => l(event, source)),
+        onAccel: (packet) => this.raw.push(packet),
         onStatus: (status) =>
           this.update({
             deviceState: status.state,
@@ -198,16 +224,20 @@ class DeviceManagerImpl {
 
   async startSet(config: SetConfig) {
     if (!this.isConnected) return;
+    this.raw.startSet(config);
     await this.transport.startSet(config).catch((e) => console.warn('[Device] startSet', e));
   }
 
   async endSet() {
+    this.raw.endSet();
     if (!this.isConnected) return;
     await this.transport.endSet().catch((e) => console.warn('[Device] endSet', e));
   }
 
+  /** Recalibrer = oublier l'amplitude apprise de l'exercice en cours : elle sera réapprise. */
   calibrate() {
-    return this.transport.calibrate();
+    this.raw.resetReference();
+    return this.transport.calibrate().catch(() => undefined);
   }
 
   identify() {

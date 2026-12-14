@@ -5,12 +5,16 @@
  * et décrite dans docs/protocole-ble.md. Toute modification doit être faite aux trois endroits
  * et incrémenter PROTOCOL_VERSION.
  *
- * Principe : le boîtier détecte lui-même les répétitions et n'envoie qu'UN paquet de
- * 20 octets par répétition (et non le flux brut de l'IMU), pour préserver la pile CR2032.
+ * Version 2 : le boîtier (un simple accéléromètre) envoie ses mesures BRUTES (~100/s, par paquets
+ * de 10) sur la caractéristique « rawAccel ». L'application détecte elle-même les répétitions
+ * (components/device/repDetector.ts). Le paquet RepEvent de la version 1 reste accepté, pour un
+ * futur boîtier qui compterait lui-même.
  * Tous les entiers sont en little-endian.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
+/** Versions de paquets acceptées par l'application. */
+const ACCEPTED_VERSIONS = new Set([1, 2]);
 
 /** Préfixe du nom annoncé par le boîtier (ex. « MyRep-3F2A »). */
 export const DEVICE_NAME_PREFIX = 'MyRep';
@@ -24,6 +28,8 @@ export const UUIDS = {
   control: '6d797265-7000-4000-8000-000000000003',
   /** Read + notify — état du boîtier. */
   status: '6d797265-7000-4000-8000-000000000004',
+  /** Notify — mesures brutes de l'accéléromètre (paquets AccelPacket). */
+  rawAccel: '6d797265-7000-4000-8000-000000000005',
   /** Services standards Bluetooth SIG. */
   batteryService: '0000180f-0000-1000-8000-00805f9b34fb',
   batteryLevel: '00002a19-0000-1000-8000-00805f9b34fb',
@@ -31,7 +37,7 @@ export const UUIDS = {
   firmwareRevision: '00002a26-0000-1000-8000-00805f9b34fb',
 } as const;
 
-export const PACKET_TYPE = { rep: 0x01 } as const;
+export const PACKET_TYPE = { rep: 0x01, accel: 0x02 } as const;
 
 export const REP_FLAGS = {
   /** Rebond détecté en bas du mouvement. */
@@ -114,7 +120,7 @@ export function decodeRepEvent(bytes: Uint8Array): RepEvent {
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const version = view.getUint8(0);
-  if (version !== PROTOCOL_VERSION) {
+  if (!ACCEPTED_VERSIONS.has(version)) {
     throw new Error(`Version de protocole non prise en charge : ${version}`);
   }
   if (view.getUint8(1) !== PACKET_TYPE.rep) {
@@ -149,6 +155,73 @@ export function encodeRepEvent(event: RepEvent): Uint8Array {
   view.setUint8(16, Math.max(0, Math.min(255, Math.round(event.romPercent))));
   view.setUint8(17, event.flags & 0xff);
   view.setUint16(18, u16(event.pauseMs), true);
+  return bytes;
+}
+
+// ---------------------------------------------------------------------------
+// Mesures brutes de l'accéléromètre (version 2)
+// ---------------------------------------------------------------------------
+
+/** Paquet de mesures brutes décodé : horodatage de la première mesure et période. */
+export interface AccelPacket {
+  sequence: number;
+  firstSampleMs: number;
+  periodMs: number;
+  /** Accélérations en g (x, y, z), dans l'ordre. */
+  samples: [number, number, number][];
+}
+
+export const ACCEL_HEADER_LENGTH = 10;
+/** Nombre de mesures par paquet envoyé par le firmware de référence. */
+export const ACCEL_SAMPLES_PER_PACKET = 10;
+
+/**
+ * Paquet AccelPacket (10 + 6 × n octets ; 70 octets pour n = 10) :
+ *  0  u8  version (2)
+ *  1  u8  type (0x02)
+ *  2  u16 numéro de paquet (pour repérer les pertes)
+ *  4  u32 horodatage boîtier de la première mesure (ms)
+ *  8  u8  nombre de mesures n
+ *  9  u8  période entre deux mesures (ms), ex. 10 pour 100 Hz
+ * 10  n × (i16 x, i16 y, i16 z) en milli-g
+ */
+export function decodeAccelPacket(bytes: Uint8Array): AccelPacket {
+  if (bytes.length < ACCEL_HEADER_LENGTH) throw new Error(`Paquet de mesures trop court (${bytes.length} octets)`);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (!ACCEPTED_VERSIONS.has(view.getUint8(0))) throw new Error(`Version de protocole non prise en charge : ${view.getUint8(0)}`);
+  if (view.getUint8(1) !== PACKET_TYPE.accel) throw new Error('Type de paquet inattendu');
+  const count = view.getUint8(8);
+  if (bytes.length < ACCEL_HEADER_LENGTH + count * 6) throw new Error('Paquet de mesures incomplet');
+  const samples: [number, number, number][] = [];
+  for (let i = 0; i < count; i++) {
+    const o = ACCEL_HEADER_LENGTH + i * 6;
+    samples.push([view.getInt16(o, true) / 1000, view.getInt16(o + 2, true) / 1000, view.getInt16(o + 4, true) / 1000]);
+  }
+  return {
+    sequence: view.getUint16(2, true),
+    firstSampleMs: view.getUint32(4, true),
+    periodMs: view.getUint8(9) || 10,
+    samples,
+  };
+}
+
+/** Inverse de decodeAccelPacket — utilisé par le simulateur et les tests. */
+export function encodeAccelPacket(packet: AccelPacket): Uint8Array {
+  const bytes = new Uint8Array(ACCEL_HEADER_LENGTH + packet.samples.length * 6);
+  const view = new DataView(bytes.buffer);
+  const i16 = (g: number) => Math.max(-32768, Math.min(32767, Math.round(g * 1000)));
+  view.setUint8(0, PROTOCOL_VERSION);
+  view.setUint8(1, PACKET_TYPE.accel);
+  view.setUint16(2, packet.sequence & 0xffff, true);
+  view.setUint32(4, Math.max(0, Math.round(packet.firstSampleMs)) >>> 0, true);
+  view.setUint8(8, packet.samples.length);
+  view.setUint8(9, Math.max(1, Math.min(255, Math.round(packet.periodMs))));
+  packet.samples.forEach(([x, y, z], i) => {
+    const o = ACCEL_HEADER_LENGTH + i * 6;
+    view.setInt16(o, i16(x), true);
+    view.setInt16(o + 2, i16(y), true);
+    view.setInt16(o + 4, i16(z), true);
+  });
   return bytes;
 }
 

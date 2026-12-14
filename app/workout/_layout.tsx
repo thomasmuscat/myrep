@@ -9,6 +9,7 @@ export default function WorkoutLayout() {
         <Stack.Screen name="ai-coach" />
         <Stack.Screen name="connect-device" />
         <Stack.Screen name="create" />
+        <Stack.Screen name="lab" />
       </Stack>
     </AuthGate>
   );
