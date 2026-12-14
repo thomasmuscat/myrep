@@ -1,19 +1,14 @@
 import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from '../constants/supabase';
 
-const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
-// Clé « publishable » (sb_publishable_…) : remplace l'ancienne clé « anon », que Supabase
-// retire progressivement. L'ancienne variable reste acceptée pour ne rien casser.
+// Par défaut : le projet MyRep (constants/supabase.ts). Un fichier .env peut le remplacer.
+const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || SUPABASE_URL;
 const supabaseKey =
-  process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
-
-if (!supabaseUrl || !supabaseKey) {
-  throw new Error(
-    'Configuration Supabase manquante : créez le fichier .env à partir de .env.example ' +
-      '(EXPO_PUBLIC_SUPABASE_URL et EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY), puis relancez « npm start ».'
-  );
-}
+  process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
+  SUPABASE_PUBLISHABLE_KEY;
 
 // Sur iOS/Android il n'existe pas de localStorage : sans `storage` explicite,
 // supabase-js ne persiste pas la session et l'utilisateur est déconnecté à

@@ -13,7 +13,6 @@ les répétitions et mesure vitesse, amplitude et tempo.
 2. Sur l'ordinateur :
 
 ```bash
-cp .env.example .env        # renseigner l'URL et la clé « publishable » Supabase
 npm install
 npm start                   # ouvre directement en mode Expo Go
 ```
@@ -62,7 +61,7 @@ npm run check   # TypeScript + ESLint + tests
 
 ## Supabase
 
-- Projet : `myrep` (région Paris). Le schéma complet = les fichiers de `supabase/migrations/`, dans l'ordre.
+- Projet : `myrep` (région Paris), déjà configuré dans `constants/supabase.ts` (aucun `.env` à créer). Le schéma complet = les fichiers de `supabase/migrations/`, dans l'ordre.
 - Fonctions IA : `series-feedback` (modèle `gpt-6-luna`) et `build-session` (modèle `gpt-6.2-sol`),
   modifiables sans toucher au code via les secrets `OPENAI_MODEL_FEEDBACK` / `OPENAI_MODEL_SESSION`.
 - Secret obligatoire : `OPENAI_API_KEY` (Supabase › Edge Functions › Secrets). Jamais dans l'app.
