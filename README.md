@@ -56,7 +56,6 @@ npm run check   # TypeScript + ESLint + tests
 | `constants/theme.ts` | Couleurs et polices de l'application (Ibrand pour logo et titres, Inter pour le texte) |
 | `supabase/migrations/` | Schéma de la base (à appliquer dans l'ordre) |
 | `supabase/functions/` | Edge Functions IA (`series-feedback`, `build-session`) |
-| `supabase/maintenance/` | Requêtes de contrôle à lancer à la main |
 | `firmware/` | Firmware de référence du boîtier (ESP32, NimBLE) |
 | `tests/` | Tests du protocole, du simulateur et des statistiques |
 | `docs/` | Protocole BLE ; `archive-bolt/` = notes de génération d'origine |
