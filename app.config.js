@@ -59,6 +59,9 @@ export default {
       router: {
         origin: false,
       },
+      eas: {
+        projectId: 'efa0cb09-170d-4ef4-a427-14969a478f7d',
+      },
     },
   },
 };
