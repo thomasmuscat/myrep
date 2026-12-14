@@ -10,6 +10,7 @@
 import { FunctionsHttpError } from '@supabase/supabase-js';
 import { supabase } from './SupabaseClient';
 import type { CoachProgram } from './programPlan';
+import type { decisionPayload } from './device/setDecision';
 import type { SessionRecap } from './WorkoutStorage';
 
 export interface UserProfile {
@@ -30,6 +31,12 @@ export interface SeriesPerformance {
   set_number: number;
   target_reps?: number | null;
   tempo?: string | null;
+  /** « ble » = vrai boîtier, « simulator » = test. */
+  source?: 'ble' | 'simulator';
+  rep_velocities?: number[];
+  best_velocity?: number;
+  partial_reps?: number;
+  tempo_score?: number | null;
   // Les champs suivants ne doivent être renseignés QUE s'ils proviennent d'un capteur réel.
   rep_speed_avg?: number;
   rep_speed_last?: number;
@@ -60,7 +67,23 @@ export interface SeriesContext {
     planned_rest_seconds: number | null;
     next_exercise?: string | null;
   };
-  previous_sets: { reps: number; weight: number; velocity?: number | null }[];
+  previous_sets: {
+    reps: number;
+    weight: number;
+    velocity?: number | null;
+    velocity_loss?: number | null;
+    partial_reps?: number | null;
+  }[];
+  /** Décision du moteur MyRep, que Claude explique ou nuance. */
+  engine?: ReturnType<typeof decisionPayload>;
+}
+
+/** Séance de test (simulateur) : envoyée telle quelle pour le récap, jamais enregistrée. */
+export interface TestSessionPayload {
+  workout_name: string;
+  duration_minutes: number;
+  total_volume: number;
+  exercises: unknown[];
 }
 
 export interface CoachMessage {
@@ -170,9 +193,9 @@ class CoachService {
   }
 
   /** Récap de fin de séance (formules Coach et Premium). Lève une erreur au message lisible. */
-  async getSessionRecap(historyId: string): Promise<SessionRecap> {
+  async getSessionRecap(session: string | TestSessionPayload): Promise<SessionRecap> {
     const { data, error } = await supabase.functions.invoke<SessionRecap>('session-recap', {
-      body: { history_id: historyId },
+      body: typeof session === 'string' ? { history_id: session } : { test_session: session },
     });
     if (error) {
       const body = await readFunctionError(error);

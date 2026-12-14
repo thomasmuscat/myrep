@@ -18,6 +18,16 @@ import type {
 
 export type SimulatedRepKind = 'good' | 'slow' | 'partial' | 'bounce';
 
+/** Séries types pour tester l'analyse du boîtier et la réaction du coach. */
+export type SimScenario = 'easy' | 'grinding' | 'partial' | 'too_heavy';
+
+export const SIM_SCENARIOS: { id: SimScenario; label: string; hint: string }[] = [
+  { id: 'easy', label: 'Série facile', hint: 'vitesse rapide et stable' },
+  { id: 'grinding', label: 'Fin de série qui ralentit', hint: 'les 3 dernières reps décrochent' },
+  { id: 'partial', label: 'Demi-répétitions', hint: 'amplitude incomplète en fin de série' },
+  { id: 'too_heavy', label: 'Charge trop lourde', hint: 'arrêt avant l\'objectif' },
+];
+
 export const SIMULATED_DEVICE: DiscoveredDevice = {
   id: 'simulator',
   name: 'MyRep Simulateur',
@@ -104,43 +114,100 @@ export class SimulatorTransport implements DeviceTransport {
     if (!this.callbacks || !this.set) return;
     this.repIndex += 1;
 
-    const tempo = parseTempo(this.set.tempo);
-    // Perte de vitesse typique d'une série : ~4 % par rep, plus marquée sur charge lourde.
+    // Perte de vitesse typique d'une série : ~4 % par rep.
     const fatigue = 1 - 0.04 * (this.repIndex - 1);
     const noise = () => 1 + (Math.random() - 0.5) * 0.08;
-    const baseVelocity = this.set.loadKg > 0 ? Math.max(0.35, 0.9 - this.set.loadKg / 250) : 0.85;
 
-    let meanVelocity = Math.max(0.12, baseVelocity * fatigue * noise());
-    let concentricMs = tempo && tempo.concentric > 0.5 ? tempo.concentric * 1000 : 0.45 / meanVelocity * 1000;
-    let eccentricMs = (tempo?.eccentric ?? 2) * 1000 * noise();
+    let meanVelocity = Math.max(0.12, this.baseVelocity() * fatigue * noise());
     let romPercent = 98 + Math.random() * 4;
     let flags = 0;
+    let eccentricFactor = 1;
 
     if (kind === 'slow') {
       meanVelocity *= 0.6;
-      concentricMs *= 1.6;
     } else if (kind === 'partial') {
       romPercent = 62 + Math.random() * 12;
       flags |= REP_FLAGS.partial;
     } else if (kind === 'bounce') {
-      eccentricMs *= 0.45;
+      eccentricFactor = 0.45;
       flags |= REP_FLAGS.bounce;
     }
+    this.emit(meanVelocity, romPercent, flags, eccentricFactor);
+  }
 
+  /** Vitesse de référence d'une rep fraîche à cette charge (m/s). */
+  private baseVelocity() {
+    const load = this.set?.loadKg ?? 0;
+    return load > 0 ? Math.max(0.35, 0.9 - load / 250) : 0.85;
+  }
+
+  /** Encode puis décode un paquet, exactement comme un paquet reçu en Bluetooth. */
+  private emit(meanVelocity: number, romPercent: number, flags: number, eccentricFactor = 1) {
+    if (!this.callbacks || !this.set) return;
+    const tempo = parseTempo(this.set.tempo);
+    const noise = () => 1 + (Math.random() - 0.5) * 0.08;
+    const v = Math.max(0.12, meanVelocity);
+    const concentricMs = tempo && tempo.concentric > 0.5 ? tempo.concentric * 1000 : (0.45 / v) * 1000;
     const packet = encodeRepEvent({
       index: this.repIndex,
       deviceTimeMs: Date.now() - this.startedAt,
-      concentricMs: concentricMs * (1 / fatigue),
-      eccentricMs,
+      concentricMs,
+      eccentricMs: (tempo?.eccentric ?? 2) * 1000 * noise() * eccentricFactor,
       pauseMs: ((tempo?.bottomPause ?? 0) + (tempo?.topPause ?? 0)) * 1000,
-      meanVelocity,
-      peakVelocity: meanVelocity * (1.35 + Math.random() * 0.1),
+      meanVelocity: v,
+      peakVelocity: v * (1.35 + Math.random() * 0.1),
       romPercent,
       flags,
     });
-
-    // Même décodage que pour un paquet reçu en Bluetooth.
     this.callbacks.onRep(decodeRepEvent(packet));
+  }
+
+  /**
+   * Joue une série type complète (une rep toutes les 0,4 s) pour tester l'analyse :
+   * facile, fin de série qui ralentit, demi-répétitions, ou charge trop lourde.
+   */
+  runScenario(scenario: SimScenario) {
+    if (!this.set) return;
+    this.stopAuto();
+    const target = this.set.targetReps > 0 ? this.set.targetReps : 8;
+    const base = this.baseVelocity();
+    const jitter = () => 1 + (Math.random() - 0.5) * 0.03;
+
+    const reps: { v: number; rom: number; flags: number }[] = [];
+    const count = scenario === 'too_heavy' ? Math.max(1, target - 3) : target;
+    for (let i = 0; i < count; i++) {
+      const fromEnd = count - 1 - i;
+      let v = base;
+      let rom = 98 + Math.random() * 3;
+      let flags = 0;
+      if (scenario === 'easy') {
+        v = base * 1.15 * (1 - 0.007 * i);
+      } else if (scenario === 'grinding') {
+        v = fromEnd === 0 ? base * 0.5 : fromEnd === 1 ? base * 0.6 : fromEnd === 2 ? base * 0.74 : base * (1 - 0.02 * i);
+      } else if (scenario === 'partial') {
+        v = base * (1 - 0.02 * i);
+        if (i >= Math.floor(count * 0.5)) {
+          rom = 60 + Math.random() * 10;
+          flags = REP_FLAGS.partial;
+        }
+      } else {
+        v = base * 0.8 * (1 - 0.12 * i);
+      }
+      reps.push({ v: v * jitter(), rom, flags });
+    }
+
+    let i = 0;
+    const tick = () => {
+      if (!this.set || i >= reps.length) {
+        this.autoTimer = null;
+        return;
+      }
+      const r = reps[i++];
+      this.repIndex += 1;
+      this.emit(r.v, r.rom, r.flags);
+      this.autoTimer = setTimeout(tick, 400);
+    };
+    this.autoTimer = setTimeout(tick, 300);
   }
 
   /** Enchaîne automatiquement les reps au rythme du tempo jusqu'à l'objectif. */

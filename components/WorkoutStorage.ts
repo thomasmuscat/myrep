@@ -403,15 +403,8 @@ export interface CompletedExerciseInput {
  * (Auparavant deux fonctions écrivaient chacune une ligne, ce qui doublait
  * toutes les séances dans l'historique, les statistiques et les trophées.)
  */
-export const recordWorkoutCompletion = async (
-  workoutName: string,
-  durationMinutes: number,
-  completed: CompletedExerciseInput[],
-  sourceWorkoutId: string | null = null
-): Promise<WorkoutHistory> => {
-  const userId = await requireUserId();
-  if (!userId) throw new Error('Utilisateur non connecté');
-
+/** Exercices et volume d'une séance, au format de l'historique (sans rien enregistrer). */
+export const summarizeCompleted = (completed: CompletedExerciseInput[]) => {
   const exercises: HistoryExercise[] = completed
     .filter((ex) => ex.sets.length > 0)
     .map((ex) => {
@@ -424,11 +417,23 @@ export const recordWorkoutCompletion = async (
         performed_sets: ex.sets,
       };
     });
-
   const totalVolume = exercises.reduce(
     (sum, ex) => sum + (ex.performed_sets ?? []).reduce((s, set) => s + set.reps * set.weight, 0),
     0
   );
+  return { exercises, totalVolume: Math.round(totalVolume * 100) / 100 };
+};
+
+export const recordWorkoutCompletion = async (
+  workoutName: string,
+  durationMinutes: number,
+  completed: CompletedExerciseInput[],
+  sourceWorkoutId: string | null = null
+): Promise<WorkoutHistory> => {
+  const userId = await requireUserId();
+  if (!userId) throw new Error('Utilisateur non connecté');
+
+  const { exercises, totalVolume } = summarizeCompleted(completed);
 
   const { data, error } = await supabase
     .from('workout_history')

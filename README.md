@@ -59,6 +59,24 @@ npm run check   # TypeScript + ESLint + tests
 | `tests/` | Tests du protocole, du simulateur et des statistiques |
 | `docs/` | Protocole BLE ; `archive-bolt/` = notes de génération d'origine |
 
+## Analyse du boîtier (le cœur de MyRep)
+
+Après chaque série, trois étages travaillent ensemble :
+
+1. **Mesure** — `components/device/setAnalysis.ts` : vitesse de chaque répétition, perte de vitesse,
+   amplitude, demi-répétitions, rebonds, balancements, tempo, puissance, qualité.
+2. **Décision** — `components/device/setDecision.ts` : règles fixes de l'entraînement basé sur la vitesse
+   (fin de série qui ralentit → charge trop lourde ; objectif manqué → baisser ; demi-répétitions →
+   technique ; vitesse stable sur toutes les séries → monter). Fonctionne pour toutes les formules,
+   sans connexion. Les seuils sont regroupés dans `THRESHOLDS`, à ajuster avec le vrai boîtier.
+3. **Coach IA** (Premium) — Claude reçoit la courbe de vitesse, les séries précédentes, la dernière séance
+   et la décision du moteur ; il l'explique ou la nuance, sans jamais proposer plus lourd que le moteur
+   quand celui-ci conseille de garder ou de baisser.
+
+Pour tester sans boîtier : connecter le **simulateur**, puis « Jouer une série type » (série facile,
+fin de série qui ralentit, demi-répétitions, charge trop lourde). Les séances au simulateur sont des
+séances de test : rien n'est enregistré (ni historique, ni statistiques, ni Power Index).
+
 ## Supabase
 
 - Projet : `myrep` (région Paris), déjà configuré dans `constants/supabase.ts` (aucun `.env` à créer). Le schéma complet = les fichiers de `supabase/migrations/`, dans l'ordre.

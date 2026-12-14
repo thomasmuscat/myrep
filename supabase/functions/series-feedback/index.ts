@@ -24,6 +24,12 @@ interface SeriesFeedbackRequest {
     set_number: number;
     target_reps?: number | null;
     tempo?: string | null;
+    /** « ble » (vrai boîtier) ou « simulator » (test). Absent = comptage manuel. */
+    source?: "ble" | "simulator";
+    rep_velocities?: number[];
+    best_velocity?: number;
+    partial_reps?: number;
+    tempo_score?: number | null;
     rep_speed_avg?: number;
     rep_speed_last?: number;
     rom_percent?: number;
@@ -43,7 +49,23 @@ interface SeriesFeedbackRequest {
     next_exercise?: string | null;
   };
   /** Séries déjà faites sur cet exercice pendant cette séance. */
-  previous_sets?: Array<{ reps: number; weight: number; velocity?: number | null }>;
+  previous_sets?: Array<{
+    reps: number;
+    weight: number;
+    velocity?: number | null;
+    velocity_loss?: number | null;
+    partial_reps?: number | null;
+  }>;
+  /** Décision du moteur MyRep (règles fixes appliquées par l'application). */
+  engine?: {
+    verdict: "increase" | "keep" | "decrease" | "technique";
+    title: string;
+    signals: string[];
+    next_weight_kg: number | null;
+    next_reps: number | null;
+    extra_rest_seconds: number;
+    basis: "sensor" | "reps";
+  };
 }
 
 const FEEDBACK_SCHEMA = {
@@ -61,7 +83,9 @@ const FEEDBACK_SCHEMA = {
 };
 
 const TASK =
-  "Tâche : conseil immédiat après une série, à lire pendant le repos. Suis la section « Pendant la séance : conseil après une série » du guide. " +
+  "Tâche : conseil immédiat après une série, à lire pendant le repos. Suis les sections « Pendant la séance : conseil après une série », " +
+  "« Entraînement basé sur la vitesse » et « Moteur de décision MyRep » du guide. Appuie-toi sur la courbe de vitesse répétition par répétition " +
+  "et sur la comparaison avec les séries précédentes. " +
   "instruction : une phrase. correction : seulement si une mesure du boîtier la justifie. " +
   "next_weight_kg et next_reps : uniquement si tu conseilles de changer ce qui est prévu ; sinon null. " +
   "S'il ne reste aucune série sur cet exercice, donne un conseil pour l'exercice suivant ou la fin de séance.";
@@ -93,7 +117,7 @@ Deno.serve(async (req: Request) => {
   try {
     const ctx = await authorize(req, "has_series_feedback");
     const request: SeriesFeedbackRequest = await req.json();
-    const { live, next, previous_sets = [] } = request;
+    const { live, next, previous_sets = [], engine } = request;
     if (!live?.exercise_name) return json(neutral(""), 400);
 
     // Dernière fois que cet exercice a été fait (10 dernières séances).
@@ -115,18 +139,31 @@ Deno.serve(async (req: Request) => {
       `Série qui vient d'être faite : ${live.exercise_name}, série ${live.set_number}`,
       `- ${live.reps} répétitions${live.target_reps ? ` (objectif ${live.target_reps})` : ""} à ${live.weight_kg} kg`,
       live.tempo ? `- Tempo prévu : ${live.tempo}` : "",
-      measured ? "Mesures du boîtier MyRep :" : "Pas de mesure du boîtier pour cette série.",
+      measured
+        ? `Mesures du boîtier MyRep${live.source === "simulator" ? " (simulateur, à analyser normalement)" : ""} :`
+        : "Pas de mesure du boîtier pour cette série.",
+      live.rep_velocities?.length
+        ? `- Vitesse de chaque répétition : ${live.rep_velocities.map((v) => v.toFixed(2)).join(" → ")} m/s`
+        : "",
       live.velocity != null ? `- Vitesse moyenne : ${live.velocity.toFixed(2)} m/s` : "",
+      live.best_velocity != null ? `- Meilleure répétition : ${live.best_velocity.toFixed(2)} m/s` : "",
       live.rep_speed_last != null ? `- Vitesse de la dernière répétition : ${live.rep_speed_last.toFixed(2)} m/s` : "",
       live.fatigue_index != null ? `- Perte de vitesse dans la série : ${live.fatigue_index} %` : "",
       live.power != null ? `- Puissance : ${live.power} W` : "",
       live.rom_percent != null ? `- Amplitude : ${live.rom_percent} % de la référence` : "",
       live.quality != null ? `- Qualité d'exécution : ${live.quality} %` : "",
+      live.partial_reps ? `- Demi-répétitions : ${live.partial_reps}` : "",
+      live.tempo_score != null ? `- Respect du tempo : ${live.tempo_score} %` : "",
       live.bounce_flag ? "- Rebond détecté en bas du mouvement" : "",
       live.sway_flag ? "- Balancement détecté" : "",
       previous_sets.length
         ? `Séries précédentes sur cet exercice aujourd'hui : ${
-          previous_sets.map((s) => `${s.reps}×${s.weight} kg${s.velocity != null ? ` @${s.velocity.toFixed(2)} m/s` : ""}`).join(", ")
+          previous_sets.map((s) =>
+            `${s.reps}×${s.weight} kg` +
+            (s.velocity != null ? ` @${s.velocity.toFixed(2)} m/s` : "") +
+            (s.velocity_loss != null ? `, perte ${s.velocity_loss} %` : "") +
+            (s.partial_reps ? `, ${s.partial_reps} demi-rep(s)` : "")
+          ).join(" ; ")
         }`
         : "",
       next
@@ -136,6 +173,14 @@ Deno.serve(async (req: Request) => {
             : `. Exercice suivant : ${fmt(next.next_exercise)}`)
         : "",
       lastTime ? `Dernière séance avec cet exercice :\n${describeHistory(lastTime)}` : "Première fois que cet exercice apparaît dans l'historique récent.",
+      engine
+        ? [
+          `Décision du moteur MyRep : ${engine.title} (${engine.verdict}, d'après ${engine.basis === "sensor" ? "le boîtier" : "les répétitions"}).`,
+          ...engine.signals.map((sig) => `- ${sig}`),
+          `- Charge proposée : ${engine.next_weight_kg ?? "inchangée"}${engine.next_reps ? `, répétitions : ${engine.next_reps}` : ""}` +
+          (engine.extra_rest_seconds ? `, repos +${engine.extra_rest_seconds} s` : ""),
+        ].join("\n")
+        : "",
     ].filter(Boolean);
 
     const result = await askClaude<Feedback>({
@@ -158,8 +203,14 @@ Deno.serve(async (req: Request) => {
       }
     }
     if (feedback.next_reps != null) feedback.next_reps = Math.min(50, Math.max(1, Math.round(feedback.next_reps)));
+    // Le moteur conseille de garder, baisser ou corriger : jamais plus lourd que sa proposition.
+    if (engine && engine.verdict !== "increase" && feedback.next_weight_kg != null) {
+      const ceiling = engine.next_weight_kg ?? live.weight_kg;
+      if (feedback.next_weight_kg > ceiling) feedback.next_weight_kg = engine.next_weight_kg;
+    }
 
-    await logAndCount(ctx, "series_feedback", request, { ...result, data: feedback }, [
+    // Les séries du simulateur ne sont pas conservées comme performances.
+    await logAndCount(ctx, "series_feedback", request, { ...result, data: feedback }, live.source === "simulator" ? [] : [
       ctx.supabase.from("series_performances").insert({
         user_id: ctx.userId,
         exercise_name: live.exercise_name,

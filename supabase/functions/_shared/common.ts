@@ -199,16 +199,28 @@ export async function recentHistory(ctx: Context, limit = 6, excludeId?: string)
   return ((data ?? []) as HistoryRow[]).slice(0, limit).map(describeHistory);
 }
 
+/** Mesures du boîtier pour une série, en texte compact (vide sans boîtier). */
+// deno-lint-ignore no-explicit-any
+export function describeSensor(sensor: any): string {
+  if (!sensor || typeof sensor.meanVelocity !== "number") return "";
+  const parts = [`${sensor.meanVelocity.toFixed(2)} m/s`];
+  if (Array.isArray(sensor.repVelocities) && sensor.repVelocities.length) {
+    parts.push(`reps ${sensor.repVelocities.map((v: number) => v.toFixed(2)).join("/")}`);
+  }
+  parts.push(`perte ${sensor.velocityLossPercent} %`);
+  if (sensor.partialReps) parts.push(`${sensor.partialReps} demi-rep(s)`);
+  if (typeof sensor.romPercent === "number" && sensor.romPercent < 90) parts.push(`amplitude ${sensor.romPercent} %`);
+  if (sensor.source === "simulator") parts.push("simulateur");
+  return ` [${parts.join(", ")}]`;
+}
+
 export function describeHistory(row: HistoryRow): string {
   const date = String(row.workout_date).slice(0, 10);
   // deno-lint-ignore no-explicit-any
   const exercises = (Array.isArray(row.exercises) ? row.exercises : []).map((e: any) => {
     const sets = Array.isArray(e.performed_sets) && e.performed_sets.length
       // deno-lint-ignore no-explicit-any
-      ? e.performed_sets.map((s: any) => {
-        const v = s.sensor && s.sensor.source === "ble" ? ` @${Number(s.sensor.meanVelocity).toFixed(2)} m/s` : "";
-        return `${s.reps}×${s.weight}kg${v}`;
-      }).join(", ")
+      ? e.performed_sets.map((s: any) => `${s.reps}×${s.weight}kg${describeSensor(s.sensor)}`).join(", ")
       : `${e.sets}×${e.reps} à ${e.weight} kg`;
     return `${e.name} [${sets}]`;
   });

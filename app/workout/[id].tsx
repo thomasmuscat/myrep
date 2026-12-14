@@ -5,7 +5,7 @@ import { useLocalSearchParams, router } from 'expo-router';
 import { ArrowLeft, Play, Pause, SkipForward, ChevronRight, Clock, Dumbbell, Pencil as Edit, ArrowRight, Plus, Sparkles } from 'lucide-react-native';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing, withSpring } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
-import { getWorkoutById, Workout, Exercise, recordWorkoutCompletion, CompletedExerciseInput, SessionRecap } from '../../components/WorkoutStorage';
+import { getWorkoutById, Workout, Exercise, recordWorkoutCompletion, summarizeCompleted, CompletedExerciseInput, SessionRecap } from '../../components/WorkoutStorage';
 import { aiSubscriptionService, type AIFeature } from '../../components/AISubscriptionService';
 import RecapCard from '../../components/session/RecapCard';
 import { TechniqueType } from '../../components/TrainingTechniques';
@@ -15,10 +15,12 @@ import {
   getRestTimeForTechnique,
   getTechniqueInfoText
 } from '../../components/TechniqueExecution';
-import { coachService, SeriesFeedback, SeriesPerformance } from '../../components/CoachService';
+import { coachService, SeriesFeedback, SeriesPerformance, type TestSessionPayload } from '../../components/CoachService';
 import { DeviceManager, useDevice } from '../../components/device/DeviceManager';
 import type { RepEvent } from '../../components/device/protocol';
-import { analyzeSet, liveMetricsFrom } from '../../components/device/setAnalysis';
+import { analyzeSet, liveMetricsFrom, type SetSensorSummary } from '../../components/device/setAnalysis';
+import { decideNextSet, decisionPayload, type SetDecision } from '../../components/device/setDecision';
+import SetAnalysisCard from '../../components/session/SetAnalysisCard';
 import { saveSessionMPI } from '../../components/MPICalculationService';
 import SensorPanel from '../../components/session/SensorPanel';
 
@@ -158,6 +160,13 @@ function RepCounter({
           <ArrowRight size={16} color="#fff" />
         </TouchableOpacity>
       )}
+
+      {/* Arrêt avant l'objectif : la série est enregistrée et analysée comme telle. */}
+      {!isManualMode && totalReps > 0 && currentReps > 0 && currentReps < totalReps && (
+        <TouchableOpacity style={styles.endSetEarlyButton} onPress={onNextSet} accessibilityRole="button">
+          <Text style={styles.endSetEarlyText}>Terminer la série ici ({currentReps}/{totalReps})</Text>
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -170,7 +179,8 @@ function RestTimer({
   onSkipRest,
   onExtraSet,
   techniqueInfo,
-  aiFeedback
+  aiFeedback,
+  decision
 }: {
   duration: number,
   onComplete: () => void,
@@ -186,7 +196,8 @@ function RestTimer({
     nextWeightKg?: number | null,
     nextReps?: number | null,
     restSeconds?: number | null
-  }
+  },
+  decision?: SetDecision | null
 }) {
   const [timeLeft, setTimeLeft] = useState(duration);
   const [weightInput, setWeightInput] = useState(currentExercise?.weight?.toString() || '0');
@@ -257,6 +268,14 @@ function RestTimer({
       <View style={styles.progressBarContainer}>
         <Animated.View style={[styles.progressBar, animatedStyle, { backgroundColor: '#FF9500' }]} />
       </View>
+
+      {decision && (
+        <SetAnalysisCard
+          decision={decision}
+          currentWeight={currentExercise.weight}
+          onApply={onWeightChange}
+        />
+      )}
 
       {aiFeedback && (aiFeedback.correction || aiFeedback.adjustment || aiFeedback.instruction) && (
         <View style={styles.aiFeedbackCard}>
@@ -412,6 +431,8 @@ export default function WorkoutScreen() {
   const [currentSubExerciseIndex, setCurrentSubExerciseIndex] = useState(0);
 
   const [currentFeedback, setCurrentFeedback] = useState<SeriesFeedback | null>(null);
+  /** Analyse de la dernière série par le moteur MyRep (affichée pendant le repos). */
+  const [setDecision, setSetDecision] = useState<SetDecision | null>(null);
   /** Séries réellement effectuées, dans l'ordre de réalisation des exercices. */
   const [performed, setPerformed] = useState<CompletedExerciseInput[]>([]);
   const [isSaving, setIsSaving] = useState(false);
@@ -419,6 +440,8 @@ export default function WorkoutScreen() {
   const [aiFeatures, setAiFeatures] = useState<Record<AIFeature, boolean> | null>(null);
   /** Entrée d'historique créée à l'enregistrement (évite un double enregistrement). */
   const [savedHistoryId, setSavedHistoryId] = useState<string | null>(null);
+  /** L'écran de fin reste affiché (récap) : le bouton devient « Fermer ». */
+  const [finished, setFinished] = useState(false);
   const [recap, setRecap] = useState<SessionRecap | null>(null);
   const [recapLoading, setRecapLoading] = useState(false);
   const [recapError, setRecapError] = useState<string | null>(null);
@@ -533,10 +556,10 @@ export default function WorkoutScreen() {
   };
 
   /** Enregistre une série effectuée (uniquement si au moins une répétition a été comptée). */
-  const recordSet = (exerciseName: string, setNumber: number, reps: number, weight: number) => {
+  const recordSet = (exerciseName: string, setNumber: number, reps: number, weight: number): SetSensorSummary | undefined => {
     const events = setEventsRef.current;
     clearSetEvents();
-    if (reps <= 0) return;
+    if (reps <= 0) return undefined;
     const sensor = sensorSource && events.length
       ? analyzeSet(events, { loadKg: weight ?? 0, tempo: currentExercise?.tempo, bodyWeightKg, source: sensorSource }) ?? undefined
       : undefined;
@@ -548,6 +571,7 @@ export default function WorkoutScreen() {
       next[index] = { ...next[index], sets: [...next[index].sets, set] };
       return next;
     });
+    return sensor;
   };
 
   /**
@@ -622,13 +646,22 @@ export default function WorkoutScreen() {
   const moveToNextSet = async () => {
     if (!workout || !currentExercise || !baseExercise) return;
 
-    const sensor = sensorSource === 'ble' && setEventsRef.current.length
-      ? analyzeSet(setEventsRef.current, { loadKg: currentExercise.weight ?? 0, tempo: currentExercise.tempo, source: 'ble' })
-      : null;
-    recordSet(currentExercise.name, currentSetIndex + 1, currentReps, currentExercise.weight);
+    const previousSets = performed.find(e => e.name === currentExercise.name)?.sets ?? [];
+    const sensor = recordSet(currentExercise.name, currentSetIndex + 1, currentReps, currentExercise.weight);
 
-    // Seules des données réellement mesurées par le boîtier sont transmises à l'IA
-    // (jamais celles du simulateur, pour ne pas fausser l'historique ni consommer de quota de test).
+    // Moteur de décision MyRep : toutes les formules, sans connexion.
+    const decision = currentReps > 0
+      ? decideNextSet({
+          reps: currentReps,
+          targetReps: currentExercise.reps || null,
+          loadKg: currentExercise.weight ?? 0,
+          sensor,
+          previous: previousSets,
+        })
+      : null;
+    setSetDecision(decision);
+
+    // Toutes les mesures du boîtier (ou du simulateur, marquées comme telles) vont au coach IA.
     const seriesPerformance: SeriesPerformance = {
       exercise_name: currentExercise.name,
       weight_kg: currentExercise.weight ?? 0,
@@ -637,6 +670,11 @@ export default function WorkoutScreen() {
       target_reps: currentExercise.reps || null,
       tempo: currentExercise.tempo ?? null,
       ...(sensor ? {
+        source: sensor.source,
+        rep_velocities: sensor.repVelocities,
+        best_velocity: sensor.bestVelocity,
+        partial_reps: sensor.partialReps,
+        tempo_score: sensor.tempoScore,
         velocity: sensor.meanVelocity,
         rep_speed_avg: sensor.meanVelocity,
         rep_speed_last: sensor.repVelocities[sensor.repVelocities.length - 1],
@@ -656,7 +694,6 @@ export default function WorkoutScreen() {
     // Pas de conseil après la toute dernière série : le récap de fin de séance prend le relais.
     const isLastSet = setsRemaining === 0 && !nextExerciseName;
     if (aiFeatures?.series_feedback && currentReps > 0 && !isLastSet) {
-      const previousSets = performed.find(e => e.name === currentExercise.name)?.sets ?? [];
       coachService.getSeriesFeedback(seriesPerformance, {
         next: {
           sets_remaining: setsRemaining,
@@ -668,8 +705,11 @@ export default function WorkoutScreen() {
         previous_sets: previousSets.map(set => ({
           reps: set.reps,
           weight: set.weight,
-          velocity: set.sensor?.source === 'ble' ? set.sensor.meanVelocity : null,
+          velocity: set.sensor?.meanVelocity ?? null,
+          velocity_loss: set.sensor?.velocityLossPercent ?? null,
+          partial_reps: set.sensor?.partialReps ?? null,
         })),
+        engine: decision ? decisionPayload(decision) : undefined,
       })
         .then(feedback => setCurrentFeedback(feedback))
         .catch(error => console.error('Conseil IA indisponible :', error));
@@ -776,17 +816,9 @@ export default function WorkoutScreen() {
     }
   };
 
+  /** Fin de série à la main (comptage libre, ou arrêt avant l'objectif) : même analyse qu'une série complète. */
   const manualMoveToNextSet = () => {
-    if (!workout || !currentExercise) return;
-
-    recordSet(currentExercise.name, currentSetIndex + 1, currentReps, currentExercise.weight);
-    setCurrentReps(0);
-    setLastRepTime(null);
-    setRepSpeed('normal');
-
-    setCurrentSetIndex(prev => prev + 1);
-    setIsResting(true);
-    setIsTransitioningExercise(false);
+    moveToNextSet();
   };
 
   const manualMoveToNextExercise = () => {
@@ -906,7 +938,8 @@ export default function WorkoutScreen() {
   const saveSession = async (): Promise<string | null | false> => {
     if (!workout) return false;
     if (savedHistoryId) return savedHistoryId;
-    if (performed.length === 0) return null;
+    // Séance de test au simulateur : jamais enregistrée (ni historique, ni stats, ni Power Index).
+    if (performed.length === 0 || isTestSession) return null;
 
     try {
       setIsSaving(true);
@@ -932,12 +965,27 @@ export default function WorkoutScreen() {
     }
   };
 
-  /** Demande le récap IA de la séance enregistrée (formules Coach et Premium). */
-  const loadRecap = async (historyId: string) => {
+  /** Séance de test : faite avec le simulateur. */
+  const isTestSession = performed.some(ex => ex.sets.some(set => set.sensor?.source === 'simulator'));
+
+  /** Ce qu'on envoie au coach pour le récap d'une séance de test (non enregistrée). */
+  const testSessionPayload = (): TestSessionPayload => {
+    const { exercises, totalVolume } = summarizeCompleted(performed);
+    return {
+      workout_name: workout?.name ?? 'Séance de test',
+      duration_minutes: Math.max(1, Math.round(elapsedTime / 60)),
+      total_volume: totalVolume,
+      exercises,
+    };
+  };
+
+  /** Demande le récap IA (formules Coach et Premium) : séance enregistrée, ou séance de test. */
+  const loadRecap = async (historyId: string | null) => {
+    setFinished(true);
     setRecapLoading(true);
     setRecapError(null);
     try {
-      setRecap(await coachService.getSessionRecap(historyId));
+      setRecap(await coachService.getSessionRecap(historyId ?? testSessionPayload()));
     } catch (error) {
       setRecapError(error instanceof Error ? error.message : 'Récap indisponible pour le moment.');
     } finally {
@@ -962,8 +1010,8 @@ export default function WorkoutScreen() {
       );
       return;
     }
-    if (withRecap && saved && aiFeatures?.session_recap && workoutComplete) {
-      loadRecap(saved);
+    if (withRecap && (saved || isTestSession) && aiFeatures?.session_recap && workoutComplete) {
+      loadRecap(saved || null);
       return;
     }
     leaveSession();
@@ -974,6 +1022,18 @@ export default function WorkoutScreen() {
       Alert.alert(
         'Quitter la séance',
         'Aucune série n\'a encore été enregistrée. Quitter la séance ?',
+        [
+          { text: 'Annuler', style: 'cancel' },
+          { text: 'Quitter', style: 'destructive', onPress: leaveSession },
+        ]
+      );
+      return;
+    }
+
+    if (isTestSession) {
+      Alert.alert(
+        'Quitter la séance de test',
+        'Les séances faites avec le simulateur ne sont pas enregistrées. Quitter ?',
         [
           { text: 'Annuler', style: 'cancel' },
           { text: 'Quitter', style: 'destructive', onPress: leaveSession },
@@ -1095,7 +1155,7 @@ export default function WorkoutScreen() {
                   </Text>
                   {simulated && (
                     <Text style={styles.sensorSummaryNote}>
-                      Données de test : non prises en compte dans le Power Index.
+                      Séance de test au simulateur : elle n'est pas enregistrée.
                     </Text>
                   )}
                 </View>
@@ -1107,22 +1167,24 @@ export default function WorkoutScreen() {
                 recap={recap}
                 loading={recapLoading}
                 error={recapError}
-                onRetry={savedHistoryId ? () => loadRecap(savedHistoryId) : undefined}
+                onRetry={() => loadRecap(savedHistoryId)}
               />
             )}
 
             <TouchableOpacity
               style={styles.finishButton}
-              onPress={savedHistoryId ? leaveSession : () => finishWorkout(true)}
+              onPress={finished ? leaveSession : () => finishWorkout(true)}
               disabled={isSaving || recapLoading}
             >
               {isSaving
                 ? <ActivityIndicator color="#648564" />
                 : (
                   <Text style={styles.finishButtonText}>
-                    {savedHistoryId
+                    {finished
                       ? 'Fermer'
-                      : aiFeatures?.session_recap ? 'Enregistrer et voir mon récap' : 'Terminer'}
+                      : aiFeatures?.session_recap
+                        ? (isTestSession ? 'Voir mon récap (test)' : 'Enregistrer et voir mon récap')
+                        : 'Terminer'}
                   </Text>
                 )}
             </TouchableOpacity>
@@ -1159,6 +1221,7 @@ export default function WorkoutScreen() {
             onWeightChange={updateExerciseWeight}
             onSkipRest={completeRest}
             techniqueInfo={getTechniqueInfo()}
+            decision={setDecision}
             aiFeedback={currentFeedback ? {
               correction: currentFeedback.correction,
               adjustment: currentFeedback.adjustment,
@@ -1335,6 +1398,20 @@ export default function WorkoutScreen() {
 }
 
 const styles = StyleSheet.create({
+  endSetEarlyButton: {
+    marginTop: 12,
+    alignSelf: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#648564',
+  },
+  endSetEarlyText: {
+    fontFamily: 'Inter-SemiBold',
+    fontSize: 14,
+    color: '#648564',
+  },
   sensorSummary: {
     backgroundColor: 'rgba(255,255,255,0.12)',
     borderRadius: 12,

@@ -5,10 +5,13 @@
  * (colonne workout_history.ai_recap, que seul le serveur peut écrire).
  *
  * Corps attendu : { "history_id": "<id de la ligne workout_history>" }
+ *            ou   { "test_session": { workout_name, duration_minutes, exercises } } pour une séance
+ *                 de test au simulateur, qui n'est pas enregistrée (le récap ne l'est pas non plus).
  */
 import {
   askClaude,
   authorize,
+  type Context,
   corsHeaders,
   describeHistory,
   errorResponse,
@@ -51,13 +54,51 @@ const TASK =
   "Compare avec les séances précédentes du même nom ou contenant les mêmes exercices quand c'est possible. " +
   "Les objectifs de la prochaine fois sont réalistes et chiffrés (au plus 4).";
 
+/** Texte envoyé à Claude : profil, séance détaillée (mesures du boîtier comprises), séances précédentes. */
+async function recapContent(
+  ctx: Context,
+  // deno-lint-ignore no-explicit-any
+  row: any,
+  label: string,
+  excludeId?: string,
+): Promise<string> {
+  const previous = await recentHistory(ctx, 6, excludeId);
+  return [
+    await profileText(ctx),
+    "",
+    `${label} (répétitions × charge par série ; entre crochets : vitesse moyenne, vitesse de chaque rep, perte de vitesse, demi-reps)`,
+    describeHistory(row),
+    "",
+    previous.length ? `Séances précédentes :\n${previous.join("\n")}` : "Aucune séance précédente : c'est la première.",
+  ].join("\n");
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
     const ctx = await authorize(req, "has_session_recap");
-    const { history_id } = await req.json();
-    if (!history_id) throw new HttpError(400, "Séance introuvable.");
+    const { history_id, test_session } = await req.json();
+    if (!history_id && !test_session) throw new HttpError(400, "Séance introuvable.");
+
+    if (test_session) {
+      const row = {
+        workout_name: String(test_session.workout_name ?? "Séance de test").slice(0, 120),
+        workout_date: new Date().toISOString(),
+        duration_minutes: Number(test_session.duration_minutes) || 0,
+        total_volume: Number(test_session.total_volume) || 0,
+        exercises: Array.isArray(test_session.exercises) ? test_session.exercises.slice(0, 20) : [],
+      };
+      const result = await askClaude<Record<string, unknown>>({
+        model: MODELS.recap,
+        task: TASK,
+        messages: [{ role: "user", content: await recapContent(ctx, row, "Séance de TEST faite avec le simulateur (non enregistrée) — analyse-la normalement :") }],
+        schema: RECAP_SCHEMA,
+        maxTokens: 1500,
+      });
+      await logAndCount(ctx, "session_recap", { test_session: true }, result);
+      return json({ ...result.data, created_at: new Date().toISOString() });
+    }
 
     const { data: session } = await ctx.supabase
       .from("workout_history")
@@ -69,15 +110,7 @@ Deno.serve(async (req: Request) => {
     // Déjà fait : on renvoie le récap existant sans le refacturer.
     if (session.ai_recap) return json(session.ai_recap);
 
-    const previous = await recentHistory(ctx, 6, session.id);
-    const content = [
-      await profileText(ctx),
-      "",
-      "Séance qui vient de se terminer (répétitions × charge par série ; vitesse si mesurée par le boîtier) :",
-      describeHistory(session),
-      "",
-      previous.length ? `Séances précédentes :\n${previous.join("\n")}` : "Aucune séance précédente : c'est la première.",
-    ].join("\n");
+    const content = await recapContent(ctx, session, "Séance qui vient de se terminer :", session.id);
 
     const result = await askClaude<Record<string, unknown>>({
       model: MODELS.recap,

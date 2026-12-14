@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react';
 import { colors, fonts, radius, spacing } from '@/constants/theme';
 import { DeviceManager, useDevice } from '@/components/device/DeviceManager';
 import { parseTempo, tempoAdherence, type RepEvent } from '@/components/device/protocol';
-import type { SimulatedRepKind } from '@/components/device/simulatorTransport';
+import { SIM_SCENARIOS, type SimulatedRepKind } from '@/components/device/simulatorTransport';
 
 interface Props {
   tempo?: string | null;
@@ -69,7 +69,7 @@ export default function SensorPanel({ tempo, lastRep, setActive }: Props) {
         )}
         <Text style={styles.sourceText}>
           {isSimulator
-            ? 'Simulateur actif — données de test'
+            ? 'Simulateur actif — séance de test, non enregistrée'
             : connected
               ? `${device.device?.name} · comptage automatique`
               : 'Comptage manuel · connecter le boîtier'}
@@ -94,7 +94,23 @@ export default function SensorPanel({ tempo, lastRep, setActive }: Props) {
 
       {isSimulator && (
         <View style={styles.simulator}>
-          <Text style={styles.simTitle}>Tester une série</Text>
+          <Text style={styles.simTitle}>Jouer une série type</Text>
+          <Text style={styles.simHint}>Pour voir comment l'analyse et le coach réagissent.</Text>
+          <View style={styles.scenarioList}>
+            {SIM_SCENARIOS.map((scenario) => (
+              <TouchableOpacity
+                key={scenario.id}
+                style={[styles.scenarioButton, !setActive && styles.disabled]}
+                disabled={!setActive}
+                onPress={() => DeviceManager.simulator.runScenario(scenario.id)}
+                accessibilityRole="button"
+              >
+                <Text style={styles.scenarioLabel}>{scenario.label}</Text>
+                <Text style={styles.scenarioHint}>{scenario.hint}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <Text style={styles.simTitle}>Ou rep par rep</Text>
           <View style={styles.simGrid}>
             {SIM_ACTIONS.map((action) => (
               <TouchableOpacity
@@ -122,6 +138,34 @@ export default function SensorPanel({ tempo, lastRep, setActive }: Props) {
 }
 
 const styles = StyleSheet.create({
+  simHint: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: -4,
+  },
+  scenarioList: {
+    gap: spacing.xs,
+    marginBottom: spacing.xs,
+  },
+  scenarioButton: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.sm,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.primarySoft,
+  },
+  scenarioLabel: {
+    fontFamily: fonts.semibold,
+    fontSize: 14,
+    color: colors.text,
+  },
+  scenarioHint: {
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
   container: {
     marginHorizontal: spacing.xl,
     marginBottom: spacing.md,
