@@ -89,7 +89,7 @@ const ACTIVE_FRACTION = 0.08;
 const BUFFER_MS = 16000;
 
 export interface DetectorOptions {
-  /** +1 si l'effort fait MONTER le boîtier (développé, squat, curl…), -1 s'il le fait descendre (tirage vertical…). */
+  /** +1 si l'effort fait MONTER le boîtier (cas normal : boîtier sur la charge), -1 s'il le fait descendre. */
   concentricDirection?: 1 | -1;
   /** Amplitude de référence connue pour cet exercice (m), sinon apprise. */
   referenceRomM?: number | null;

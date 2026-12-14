@@ -26,7 +26,9 @@ sans jamais reflasher le boîtier.
 
 ## Fixation
 
-Le boîtier doit être **fixé rigidement** (sur la barre, la poignée ou le haltère). Peu importe
+Le boîtier doit être **fixé rigidement sur la charge** : la barre, le haltère, ou **la pile de
+poids** pour les machines et les poulies (tirage vertical ou horizontal, extensions…). La charge
+montant toujours pendant l'effort, le comptage fonctionne de la même façon partout. Peu importe
 son orientation : l'application retrouve la verticale toute seule, à condition que le boîtier
 soit immobile une demi-seconde avant la première répétition.
 

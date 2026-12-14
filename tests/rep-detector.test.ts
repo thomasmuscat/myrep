@@ -94,7 +94,7 @@ test('descente lente au tempo (3 s) : toujours une seule rep par mouvement', () 
   }
 });
 
-test('exercice où l\'effort fait descendre le boîtier (tirage vertical)', () => {
+test('le détecteur sait aussi gérer un effort qui fait descendre le boîtier', () => {
   const { reps } = run([{ kind: 'rest', durationS: 1 }, rep(0.5, 0.8), rep(0.5, 0.9), rep(0.5, 1)], 2, { dir: -1 });
   assert.equal(reps.length, 3);
 });
@@ -129,4 +129,11 @@ test('analyse rapide : moins de 2 ms de calcul par paquet de 10 mesures', () => 
   for (let i = 0; i < samples.length; i += 10) detector.push(samples.slice(i, i + 10));
   const perPacket = (performance.now() - t0) / (samples.length / 10);
   assert.ok(perPacket < 2, `${perPacket.toFixed(2)} ms par paquet`);
+});
+
+test('poulies et machines : boîtier sur la pile de poids, l\'effort la fait toujours monter', async () => {
+  const { concentricDirectionFor } = await import('../components/device/rawRepSource');
+  for (const name of ['Tirage vertical', 'Tirage horizontal poulie basse', 'Extension triceps poulie haute', 'Squat', 'Curl haltères']) {
+    assert.equal(concentricDirectionFor(name), 1, name);
+  }
 });

@@ -148,7 +148,7 @@ export default function LabScreen() {
                 placeholder="Ex. Squat, Développé couché, Tirage vertical"
               />
               <Text style={styles.hint}>
-                Le nom compte : pour un tirage vertical ou un exercice à la poulie haute, l'effort fait descendre le boîtier.
+                Fixe le boîtier sur la charge : la barre, le haltère, ou la pile de poids pour les machines et les poulies.
               </Text>
               <TouchableOpacity style={[styles.primary, recording && styles.stop]} onPress={recording ? stop : start}>
                 {recording ? <Square size={16} color="#fff" /> : <Circle size={16} color="#fff" fill="#fff" />}

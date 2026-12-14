@@ -24,14 +24,14 @@ export const memoryReferenceStore = (): ReferenceStore => {
 };
 
 /**
- * Sens de l'effort selon l'exercice : pour un tirage vertical ou un exercice à la poulie haute,
- * la charge (et le boîtier) DESCEND pendant l'effort.
+ * Sens de l'effort : le boîtier est toujours fixé sur la CHARGE (barre, haltère, ou pile de poids
+ * des machines et poulies). Comme la charge est soulevée contre la gravité, l'effort la fait
+ * toujours MONTER, quel que soit l'exercice : tirage vertical ou horizontal, extension à la poulie,
+ * presse… (la pile de poids monte dans tous les cas). Le détecteur sait gérer l'inverse (+1/-1),
+ * au cas où un exercice l'exigerait un jour.
  */
-export function concentricDirectionFor(exerciseName: string): 1 | -1 {
-  const n = exerciseName.toLowerCase();
-  return /tirage (vertical|poitrine|nuque|haut)|pull ?down|lat ?pull|pushdown|push-down|poulie haute|extension.*poulie|triceps.*poulie|corde/.test(n)
-    ? -1
-    : 1;
+export function concentricDirectionFor(_exerciseName: string): 1 | -1 {
+  return 1;
 }
 
 export interface RawRepSourceOptions {

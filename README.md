@@ -76,6 +76,9 @@ est dans l'application, en quatre étages :
 4. **Coach IA** (Premium) — Claude reçoit tout et explique ou nuance, sans jamais proposer plus
    lourd que le moteur quand celui-ci conseille de garder ou de baisser.
 
+Le boîtier se fixe toujours sur la charge (barre, haltère, ou pile de poids des machines et poulies) :
+l'effort la fait toujours monter, quel que soit l'exercice.
+
 Tests : `components/device/rawSignal.ts` génère des données d'accéléromètre réalistes (bruit,
 boîtier penché, rebonds, gestes parasites) ; `tests/rep-detector.test.ts` vérifie le comptage,
 la vitesse (±12 %), les demi-reps, le rebond, le tempo lent, sur 12 séries tirées au hasard.
