@@ -1,30 +1,82 @@
 /**
- * Edge Function « series-feedback » — conseil de l'IA après une série.
- *
- * Appelée par l'application (components/OpenAICoachingService.ts) avec le jeton de
- * l'utilisateur connecté. Vérifie l'abonnement et le quota, interroge OpenAI, puis
- * décompte un appel.
- *
- * Secrets à définir dans Supabase (Edge Functions > Secrets) :
- *   OPENAI_API_KEY            obligatoire
- *   OPENAI_MODEL_FEEDBACK     facultatif, défaut « gpt-6-luna » (rapide et économique)
+ * Edge Function « series-feedback » — formule Premium.
+ * Après chaque série, Claude dit quoi faire à la série suivante (charge, répétitions, repos)
+ * et corrige la technique si les mesures du boîtier le justifient.
  */
-import { createClient } from "npm:@supabase/supabase-js@2.120.0";
-import OpenAI from "npm:openai@7.74.0";
+import {
+  askClaude,
+  authorize,
+  describeHistory,
+  errorResponse,
+  fmt,
+  json,
+  logAndCount,
+  MODELS,
+  corsHeaders,
+  profileText,
+} from "../_shared/common.ts";
 
-const MODEL = Deno.env.get("OPENAI_MODEL_FEEDBACK") ?? "gpt-6-luna";
+interface SeriesFeedbackRequest {
+  live: {
+    exercise_name: string;
+    weight_kg: number;
+    reps: number;
+    set_number: number;
+    target_reps?: number | null;
+    tempo?: string | null;
+    rep_speed_avg?: number;
+    rep_speed_last?: number;
+    rom_percent?: number;
+    fatigue_index?: number;
+    bounce_flag?: boolean;
+    sway_flag?: boolean;
+    velocity?: number;
+    power?: number;
+    quality?: number;
+  };
+  /** Ce qui est prévu ensuite dans la séance. */
+  next?: {
+    sets_remaining: number;
+    planned_weight_kg: number | null;
+    planned_reps: number | null;
+    planned_rest_seconds: number | null;
+    next_exercise?: string | null;
+  };
+  /** Séries déjà faites sur cet exercice pendant cette séance. */
+  previous_sets?: Array<{ reps: number; weight: number; velocity?: number | null }>;
+}
 
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+const FEEDBACK_SCHEMA = {
+  type: "object",
+  properties: {
+    instruction: { type: "string", description: "Consigne principale, une phrase courte" },
+    correction: { type: ["string", "null"], description: "Correction technique justifiée par une mesure, sinon null" },
+    adjustment: { type: ["string", "null"], description: "Explication courte de l'ajustement proposé, sinon null" },
+    next_weight_kg: { type: ["number", "null"], description: "Charge conseillée pour la série suivante, null si inchangée" },
+    next_reps: { type: ["integer", "null"], description: "Répétitions conseillées pour la série suivante, null si inchangées" },
+    rest_seconds: { type: "integer", description: "Repos conseillé avant la série suivante, entre 30 et 300" },
+  },
+  required: ["instruction", "correction", "adjustment", "next_weight_kg", "next_reps", "rest_seconds"],
+  additionalProperties: false,
 };
 
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+const TASK =
+  "Tâche : conseil immédiat après une série, à lire pendant le repos. Suis la section « Pendant la séance : conseil après une série » du guide. " +
+  "instruction : une phrase. correction : seulement si une mesure du boîtier la justifie. " +
+  "next_weight_kg et next_reps : uniquement si tu conseilles de changer ce qui est prévu ; sinon null. " +
+  "S'il ne reste aucune série sur cet exercice, donne un conseil pour l'exercice suivant ou la fin de séance.";
+
+type Feedback = {
+  instruction: string;
+  correction: string | null;
+  adjustment: string | null;
+  next_weight_kg: number | null;
+  next_reps: number | null;
+  rest_seconds: number;
+};
 
 /** Retour neutre : l'application l'affiche sans bloquer la séance. */
-const neutral = (instruction: string) => ({
+const neutral = (instruction: string): Feedback => ({
   correction: null,
   adjustment: null,
   instruction,
@@ -33,161 +85,83 @@ const neutral = (instruction: string) => ({
   rest_seconds: 90,
 });
 
-/** Clé serveur : nouvelle clé secrète Supabase, ou ancienne clé service_role à défaut. */
-function serverKey(): string {
-  const secretKeys = Deno.env.get("SUPABASE_SECRET_KEYS");
-  if (secretKeys) {
-    try {
-      return JSON.parse(secretKeys).default;
-    } catch {
-      /* format inattendu : on retombe sur l'ancienne clé */
-    }
-  }
-  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-}
-
-const fmt = (value: unknown, suffix = ""): string =>
-  value === null || value === undefined || value === "" ? "non renseigné" : `${value}${suffix}`;
-
-interface SeriesFeedbackRequest {
-  user: {
-    age: number | null;
-    fitness_level: string | null;
-    goal: string | null;
-    injuries?: string;
-  };
-  live: {
-    exercise_name: string;
-    weight_kg: number;
-    reps: number;
-    set_number: number;
-    rep_speed_avg?: number;
-    rep_speed_last?: number;
-    rom_percent?: number;
-    fatigue_index?: number;
-    form_score?: number;
-    bounce_flag?: boolean;
-    sway_flag?: boolean;
-    cheat_flag?: boolean;
-    velocity?: number;
-    power?: number;
-    quality?: number;
-  };
-}
-
-/** Réponse imposée au modèle (sortie structurée stricte : toujours du JSON valide). */
-const FEEDBACK_SCHEMA = {
-  type: "object",
-  properties: {
-    correction: { type: ["string", "null"], description: "Correction technique, ou null" },
-    adjustment: { type: ["string", "null"], description: "Ajustement pour la série suivante, ou null" },
-    instruction: { type: "string", description: "Consigne principale, une phrase courte" },
-    next_weight_kg: { type: ["number", "null"] },
-    next_reps: { type: ["integer", "null"] },
-    rest_seconds: { type: "integer" },
-  },
-  required: ["correction", "adjustment", "instruction", "next_weight_kg", "next_reps", "rest_seconds"],
-  additionalProperties: false,
-};
+const round = (n: number, step: number) => Math.round(n / step) * step;
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders });
 
   try {
-    const token = req.headers.get("Authorization")?.replace("Bearer ", "");
-    if (!token) return json({ error: "Authorization header required" }, 401);
+    const ctx = await authorize(req, "has_series_feedback");
+    const request: SeriesFeedbackRequest = await req.json();
+    const { live, next, previous_sets = [] } = request;
+    if (!live?.exercise_name) return json(neutral(""), 400);
 
-    const openaiApiKey = Deno.env.get("OPENAI_API_KEY");
-    if (!openaiApiKey) return json({ error: "OPENAI_API_KEY manquante dans les secrets Supabase" }, 500);
+    // Dernière fois que cet exercice a été fait (10 dernières séances).
+    const { data: lastRows } = await ctx.supabase
+      .from("workout_history")
+      .select("workout_name, workout_date, duration_minutes, total_volume, exercises")
+      .eq("user_id", ctx.userId)
+      .order("workout_date", { ascending: false })
+      .limit(10);
+    const lastTime = (lastRows ?? []).find((row) =>
+      // deno-lint-ignore no-explicit-any
+      Array.isArray(row.exercises) && row.exercises.some((e: any) => e.name?.toLowerCase() === live.exercise_name.toLowerCase())
+    );
 
-    const supabase = createClient(Deno.env.get("SUPABASE_URL")!, serverKey(), {
-      auth: { persistSession: false },
-    });
-
-    const { data: { user }, error: userError } = await supabase.auth.getUser(token);
-    if (userError || !user) return json({ error: "Unauthorized" }, 401);
-
-    // Abonnement et quota
-    const { data: subscription } = await supabase
-      .from("user_ai_subscriptions")
-      .select("ai_calls_this_month, plan:ai_subscription_plans!user_ai_subscriptions_plan_id_fkey (has_series_feedback, max_ai_calls_per_month)")
-      .eq("user_id", user.id)
-      .eq("status", "active")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    // deno-lint-ignore no-explicit-any
-    const plan = (subscription as any)?.plan;
-    if (!subscription || !plan) {
-      return json({ error: "No active subscription", ...neutral("Aucun abonnement actif pour le coaching IA.") }, 403);
-    }
-    if (!plan.has_series_feedback) {
-      return json({ error: "Feature not available", ...neutral("L'analyse des séries n'est pas incluse dans votre offre.") }, 403);
-    }
-    if (subscription.ai_calls_this_month >= plan.max_ai_calls_per_month) {
-      return json(
-        { error: "Monthly limit reached", ...neutral(`Limite mensuelle atteinte (${plan.max_ai_calls_per_month} analyses).`) },
-        429
-      );
-    }
-
-    const { user: profile, live }: SeriesFeedbackRequest = await req.json();
-
+    const measured = live.velocity != null;
     const lines = [
-      "Profil :",
-      `- Âge : ${fmt(profile?.age, " ans")}`,
-      `- Niveau : ${fmt(profile?.fitness_level)}`,
-      `- Objectif : ${fmt(profile?.goal)}`,
-      profile?.injuries ? `- Contraintes : ${profile.injuries}` : "",
+      await profileText(ctx),
       "",
-      "Série terminée :",
-      `- ${live.exercise_name}, série ${live.set_number}`,
-      `- ${live.reps} répétitions à ${live.weight_kg} kg`,
+      `Série qui vient d'être faite : ${live.exercise_name}, série ${live.set_number}`,
+      `- ${live.reps} répétitions${live.target_reps ? ` (objectif ${live.target_reps})` : ""} à ${live.weight_kg} kg`,
+      live.tempo ? `- Tempo prévu : ${live.tempo}` : "",
+      measured ? "Mesures du boîtier MyRep :" : "Pas de mesure du boîtier pour cette série.",
       live.velocity != null ? `- Vitesse moyenne : ${live.velocity.toFixed(2)} m/s` : "",
-      live.power != null ? `- Puissance : ${live.power} W` : "",
-      live.quality != null ? `- Qualité d'exécution : ${live.quality} %` : "",
-      live.rom_percent != null ? `- Amplitude : ${live.rom_percent} % de la référence` : "",
+      live.rep_speed_last != null ? `- Vitesse de la dernière répétition : ${live.rep_speed_last.toFixed(2)} m/s` : "",
       live.fatigue_index != null ? `- Perte de vitesse dans la série : ${live.fatigue_index} %` : "",
+      live.power != null ? `- Puissance : ${live.power} W` : "",
+      live.rom_percent != null ? `- Amplitude : ${live.rom_percent} % de la référence` : "",
+      live.quality != null ? `- Qualité d'exécution : ${live.quality} %` : "",
       live.bounce_flag ? "- Rebond détecté en bas du mouvement" : "",
       live.sway_flag ? "- Balancement détecté" : "",
+      previous_sets.length
+        ? `Séries précédentes sur cet exercice aujourd'hui : ${
+          previous_sets.map((s) => `${s.reps}×${s.weight} kg${s.velocity != null ? ` @${s.velocity.toFixed(2)} m/s` : ""}`).join(", ")
+        }`
+        : "",
+      next
+        ? `Prévu ensuite : ${next.sets_remaining} série(s) restante(s) sur cet exercice` +
+          (next.sets_remaining > 0
+            ? `, ${fmt(next.planned_reps, " répétitions")} à ${fmt(next.planned_weight_kg, " kg")}, repos prévu ${fmt(next.planned_rest_seconds, " s")}`
+            : `. Exercice suivant : ${fmt(next.next_exercise)}`)
+        : "",
+      lastTime ? `Dernière séance avec cet exercice :\n${describeHistory(lastTime)}` : "Première fois que cet exercice apparaît dans l'historique récent.",
     ].filter(Boolean);
 
-    const openai = new OpenAI({ apiKey: openaiApiKey });
-    const response = await openai.responses.create({
-      model: MODEL,
-      input: [
-        {
-          role: "system",
-          content:
-            "Tu es un coach de musculation. Donne un retour bref et concret, en français, sur la série " +
-            "qui vient d'être faite, et ajuste la série suivante. Ne propose une nouvelle charge que si " +
-            "les données le justifient. Ne donne jamais de conseil médical.",
-        },
-        { role: "user", content: lines.join("\n") },
-      ],
-      text: { format: { type: "json_schema", name: "series_feedback", strict: true, schema: FEEDBACK_SCHEMA } },
-      max_output_tokens: 400,
-      store: false,
+    const result = await askClaude<Feedback>({
+      model: MODELS.feedback,
+      task: TASK,
+      messages: [{ role: "user", content: lines.join("\n") }],
+      schema: FEEDBACK_SCHEMA,
+      maxTokens: 500,
     });
 
-    if (response.status === "incomplete") {
-      return json(neutral(""), 200);
+    // Garde-fous : valeurs plausibles et arrondies, quoi que réponde le modèle.
+    const feedback = { ...result.data };
+    feedback.rest_seconds = Math.min(300, Math.max(30, Math.round(feedback.rest_seconds || 90)));
+    if (feedback.next_weight_kg != null) {
+      const w = Math.max(0, feedback.next_weight_kg);
+      feedback.next_weight_kg = w < 10 ? round(w, 1) : round(w, 2.5);
+      // Jamais plus de +10 % d'une série à l'autre.
+      if (live.weight_kg > 0 && w > live.weight_kg * 1.1) {
+        feedback.next_weight_kg = round(live.weight_kg * 1.1, 2.5);
+      }
     }
+    if (feedback.next_reps != null) feedback.next_reps = Math.min(50, Math.max(1, Math.round(feedback.next_reps)));
 
-    const feedback = JSON.parse(response.output_text);
-
-    // Journal et décompte (en parallèle ; un échec ici ne doit pas priver l'utilisateur du conseil).
-    const results = await Promise.allSettled([
-      supabase.from("ai_feedback_log").insert({
-        user_id: user.id,
-        feedback_type: "series_feedback",
-        request_payload: { user: profile, live },
-        response_payload: feedback,
-        prompt_version: `3:${MODEL}`,
-      }),
-      supabase.from("series_performances").insert({
-        user_id: user.id,
+    await logAndCount(ctx, "series_feedback", request, { ...result, data: feedback }, [
+      ctx.supabase.from("series_performances").insert({
+        user_id: ctx.userId,
         exercise_name: live.exercise_name,
         set_number: live.set_number,
         reps: live.reps,
@@ -196,21 +170,16 @@ Deno.serve(async (req: Request) => {
         rep_speed_last: live.rep_speed_last,
         rom_percent: live.rom_percent,
         fatigue_index: live.fatigue_index,
-        form_score: live.form_score,
         bounce_flag: live.bounce_flag,
         sway_flag: live.sway_flag,
-        cheat_flag: live.cheat_flag,
         velocity: live.velocity,
         power: live.power,
         quality: live.quality,
       }),
-      supabase.rpc("increment_ai_call_counter", { p_user_id: user.id }),
     ]);
-    results.forEach((r) => r.status === "rejected" && console.error("series-feedback:", r.reason));
 
     return json(feedback);
   } catch (error) {
-    console.error("series-feedback:", error);
-    return json({ error: error instanceof Error ? error.message : "Erreur interne" }, 500);
+    return errorResponse(error, { ...neutral("") });
   }
 });

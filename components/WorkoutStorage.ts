@@ -6,6 +6,7 @@
  * directement une ligne brute de la table `exercises` : la table stocke
  * `rest_seconds` / `weight_kg` alors que l'interface manipule `restTime` / `weight`.
  */
+import { expandProgram, type CoachProgram } from './programPlan';
 import { supabase, Database } from './SupabaseClient';
 import { TechniqueType } from './TrainingTechniques';
 import type { SetSensorSummary } from './device/setAnalysis';
@@ -58,6 +59,10 @@ export interface WorkoutWithExercises {
   /** Repos entre deux exercices, en secondes. */
   restTimeBetweenExercises: number;
   exercises: Exercise[];
+  /** Programme d'origine (séances créées par le coach IA), sinon null. */
+  programId: string | null;
+  programWeek: number | null;
+  programDay: number | null;
 }
 
 /** Alias conservé pour la compatibilité des imports existants. */
@@ -86,8 +91,22 @@ export interface HistoryExercise {
   performed_sets?: PerformedSet[];
 }
 
+/** Récap IA de fin de séance (écrit par le serveur). */
+export interface SessionRecap {
+  headline: string;
+  summary: string;
+  strengths: string[];
+  improvements: string[];
+  next_targets: { exercise: string; target: string }[];
+  recovery_tip: string;
+  created_at?: string;
+}
+
 export interface WorkoutHistory {
   id: string;
+  /** Séance (modèle) d'origine, si elle existe encore. */
+  sourceWorkoutId: string | null;
+  aiRecap: SessionRecap | null;
   workoutId: string;
   workoutName: string;
   date: string;
@@ -151,6 +170,9 @@ const mapWorkoutRow = (row: WorkoutRow, exercises: ExerciseRow[]): WorkoutWithEx
   created_at: row.created_at,
   updated_at: row.updated_at,
   restTimeBetweenExercises: row.rest_time_between_exercises ?? 90,
+  programId: row.program_id ?? null,
+  programWeek: row.program_week ?? null,
+  programDay: row.program_day ?? null,
   exercises: [...exercises]
     .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0))
     .map(mapExerciseRow),
@@ -207,6 +229,9 @@ export interface NewWorkoutInput {
   duration?: number;
   restTimeBetweenExercises?: number;
   exercises: (Omit<Exercise, 'id'> & { id?: string })[];
+  programId?: string;
+  programWeek?: number;
+  programDay?: number;
 }
 
 const toExerciseInsert = (workoutId: string, ex: NewWorkoutInput['exercises'][number], index: number): ExerciseInsertRow => ({
@@ -252,6 +277,9 @@ export const saveWorkout = async (input: NewWorkoutInput): Promise<WorkoutWithEx
       difficulty: input.difficulty || 'intermediate',
       duration_minutes: input.duration ? Math.round(input.duration) : null,
       rest_time_between_exercises: Math.round(input.restTimeBetweenExercises ?? 90),
+      program_id: input.programId ?? null,
+      program_week: input.programWeek ?? null,
+      program_day: input.programDay ?? null,
     })
     .select()
     .single();
@@ -333,6 +361,8 @@ export const getWorkoutHistory = async (): Promise<WorkoutHistory[]> => {
 
   return (data ?? []).map((item: any) => ({
     id: item.id,
+    sourceWorkoutId: item.workout_id ?? null,
+    aiRecap: (item.ai_recap as SessionRecap | null) ?? null,
     workoutId: item.id,
     workoutName: item.workout_name,
     date: item.workout_date || item.created_at,
@@ -376,7 +406,8 @@ export interface CompletedExerciseInput {
 export const recordWorkoutCompletion = async (
   workoutName: string,
   durationMinutes: number,
-  completed: CompletedExerciseInput[]
+  completed: CompletedExerciseInput[],
+  sourceWorkoutId: string | null = null
 ): Promise<WorkoutHistory> => {
   const userId = await requireUserId();
   if (!userId) throw new Error('Utilisateur non connecté');
@@ -408,6 +439,7 @@ export const recordWorkoutCompletion = async (
       duration_minutes: durationMinutes,
       total_volume: Math.round(totalVolume * 100) / 100,
       exercises,
+      workout_id: sourceWorkoutId,
     })
     .select()
     .single();
@@ -416,6 +448,8 @@ export const recordWorkoutCompletion = async (
 
   return {
     id: data.id,
+    sourceWorkoutId,
+    aiRecap: null,
     workoutId: data.id,
     workoutName,
     date: data.workout_date,
@@ -425,4 +459,62 @@ export const recordWorkoutCompletion = async (
     category: 'general',
     userId,
   };
+};
+
+// ---------------------------------------------------------------------------
+// Programmes créés par le coach IA
+// ---------------------------------------------------------------------------
+
+/**
+ * Enregistre un programme et toutes ses séances (semaine × jour) dans « Mes séances ».
+ * En cas d'échec, le programme est supprimé, ce qui supprime aussi les séances déjà créées.
+ * Renvoie la première séance, prête à être lancée.
+ */
+export const saveProgram = async (program: CoachProgram): Promise<WorkoutWithExercises> => {
+  const userId = await requireUserId();
+  if (!userId) throw new Error('Utilisateur non connecté');
+
+  const { data: row, error } = await supabase
+    .from('programs')
+    .insert({
+      user_id: userId,
+      name: program.name.trim() || 'Programme du coach',
+      goal: program.goal || null,
+      description: program.description || null,
+      weeks: program.weeks,
+      sessions_per_week: program.sessions.length,
+      plan: program,
+    })
+    .select('id')
+    .single();
+  if (error) throw error;
+
+  try {
+    let first: WorkoutWithExercises | null = null;
+    for (const session of expandProgram(program)) {
+      const saved = await saveWorkout({ ...session, programId: row.id });
+      first ??= saved;
+    }
+    if (!first) throw new Error('Programme vide');
+    return first;
+  } catch (saveError) {
+    await supabase.from('programs').delete().eq('id', row.id);
+    throw saveError;
+  }
+};
+
+/** Noms des programmes de l'utilisateur, par identifiant. */
+export const getProgramNames = async (): Promise<Record<string, string>> => {
+  const { data, error } = await supabase.from('programs').select('id, name');
+  if (error) {
+    console.error('[WorkoutStorage] getProgramNames', error.message);
+    return {};
+  }
+  return Object.fromEntries((data ?? []).map((p: { id: string; name: string }) => [p.id, p.name]));
+};
+
+/** Supprime un programme et ses séances (l'historique des séances faites est conservé). */
+export const deleteProgram = async (programId: string): Promise<void> => {
+  const { error } = await supabase.from('programs').delete().eq('id', programId);
+  if (error) throw error;
 };

@@ -88,6 +88,9 @@ export type Database = {
           rest_time_between_exercises: number | null;
           created_at: string;
           updated_at: string;
+          program_id?: string | null;
+          program_week?: number | null;
+          program_day?: number | null;
         };
         Insert: {
           id?: string;
@@ -99,6 +102,9 @@ export type Database = {
           duration_minutes?: number | null;
           is_favorite?: boolean;
           rest_time_between_exercises?: number | null;
+          program_id?: string | null;
+          program_week?: number | null;
+          program_day?: number | null;
         };
         Update: {
           name?: string;

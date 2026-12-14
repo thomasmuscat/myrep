@@ -1,11 +1,12 @@
 import { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, ActivityIndicator, Alert, Modal, FlatList } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Bluetooth, Search, Plus, ChevronRight, Clock, Play, Archive, Sparkles, Brain, X, Dumbbell, Activity, Zap, Target, Flame } from 'lucide-react-native';
+import { Bluetooth, Search, Plus, ChevronRight, Clock, Play, Archive, Sparkles, Brain, X, Dumbbell, Activity, Zap, Target, Flame, Trash2, CalendarCheck } from 'lucide-react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useFocusEffect } from 'expo-router';
-import { getAllWorkouts, WorkoutWithExercises, archiveWorkout } from '../../components/WorkoutStorage';
+import { getAllWorkouts, WorkoutWithExercises, archiveWorkout, getWorkoutHistory, getProgramNames, deleteProgram } from '../../components/WorkoutStorage';
+import { programProgress, type ProgramProgress } from '../../components/programPlan';
 
 
 // Component to render the appropriate category icon
@@ -52,17 +53,20 @@ export default function WorkoutsScreen() {
   const [loading, setLoading] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [showCategoryWorkoutsModal, setShowCategoryWorkoutsModal] = useState(false);
-
-  console.log('💪 Workouts screen rendered');
   const [categoryWorkouts, setCategoryWorkouts] = useState<WorkoutWithExercises[]>([]);
+  const [programs, setPrograms] = useState<ProgramProgress[]>([]);
   
   // Charger les séances enregistrées
   const loadWorkouts = async () => {
     try {
       setLoading(true);
-      const savedWorkouts = await getAllWorkouts();
-      console.log("Séances chargées:", savedWorkouts);
+      const [savedWorkouts, history, programNames] = await Promise.all([
+        getAllWorkouts(),
+        getWorkoutHistory(),
+        getProgramNames(),
+      ]);
       setWorkouts(savedWorkouts);
+      setPrograms(programProgress(savedWorkouts, history, programNames));
     } catch (error) {
       console.error('Erreur lors du chargement des séances:', error);
     } finally {
@@ -73,7 +77,6 @@ export default function WorkoutsScreen() {
   // Utiliser useFocusEffect pour recharger les séances à chaque fois que l'écran est affiché
   useFocusEffect(
     useCallback(() => {
-      console.log("Écran des séances affiché, rechargement des données");
       loadWorkouts();
       return () => {
         // Nettoyage si nécessaire
@@ -83,10 +86,34 @@ export default function WorkoutsScreen() {
   
   // Filtrer les séances en fonction de la recherche
   const query = searchQuery.trim().toLowerCase();
+  // Les séances d'un programme sont regroupées dans « Mes programmes » (sauf pendant une recherche).
   const filteredWorkouts = workouts.filter(workout =>
-    workout.name.toLowerCase().includes(query) ||
-    (workout.description ?? '').toLowerCase().includes(query)
+    (query ? true : !workout.programId) && (
+      workout.name.toLowerCase().includes(query) ||
+      (workout.description ?? '').toLowerCase().includes(query))
   );
+
+  const confirmDeleteProgram = (program: ProgramProgress) => {
+    Alert.alert(
+      'Supprimer le programme',
+      `Supprimer « ${program.name} » et ses ${program.total} séances ? Ton historique est conservé.`,
+      [
+        { text: 'Annuler', style: 'cancel' },
+        {
+          text: 'Supprimer',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteProgram(program.programId);
+              loadWorkouts();
+            } catch {
+              Alert.alert('Erreur', 'Le programme n\'a pas pu être supprimé.');
+            }
+          },
+        },
+      ]
+    );
+  };
   
   // Calculer le nombre de séances par catégorie
   const categoryCounts = workouts.reduce((counts, workout) => {
@@ -125,13 +152,11 @@ export default function WorkoutsScreen() {
 
   // Démarrer une séance
   const startWorkout = (workoutId: string) => {
-    console.log("Démarrage de la séance:", workoutId);
     router.push(`/workout/${workoutId}`);
   };
 
   // Archiver une séance (la supprimer mais la conserver dans l'historique)
   const handleArchiveWorkout = (workoutId: string, workoutName: string) => {
-    console.log('📦 handleArchiveWorkout appelé pour:', workoutId, workoutName);
     Alert.alert(
       'Archiver la séance',
       `Voulez-vous archiver la séance "${workoutName}" ? Elle sera supprimée de la liste mais conservée dans l'historique et les statistiques.`,
@@ -141,9 +166,7 @@ export default function WorkoutsScreen() {
           text: 'Archiver',
           style: 'default',
           onPress: async () => {
-            console.log('📦 Bouton Archiver cliqué');
             try {
-              console.log('📦 Appel de archiveWorkout...');
               const archived = await archiveWorkout(workoutId);
               if (!archived) {
                 Alert.alert('Erreur', 'La séance n\'a pas pu être archivée.');
@@ -151,7 +174,7 @@ export default function WorkoutsScreen() {
               }
               setWorkouts(prev => prev.filter(w => w.id !== workoutId));
             } catch (error) {
-              console.error('📦 Erreur lors de l\'archivage:', error);
+              console.error('Archivage impossible :', error);
             }
           }
         }
@@ -271,6 +294,45 @@ export default function WorkoutsScreen() {
           </ScrollView>
         </Animated.View>
         
+        {programs.length > 0 && !query && (
+          <Animated.View entering={FadeInDown.delay(150).springify()}>
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionTitle}>Mes programmes</Text>
+            </View>
+            {programs.map(program => {
+              const percent = program.total ? Math.round((program.done / program.total) * 100) : 0;
+              return (
+                <View key={program.programId} style={styles.programCard}>
+                  <View style={styles.programHeader}>
+                    <CalendarCheck size={18} color="#648564" />
+                    <Text style={styles.programName} numberOfLines={1}>{program.name}</Text>
+                    <TouchableOpacity onPress={() => confirmDeleteProgram(program)} accessibilityLabel="Supprimer le programme">
+                      <Trash2 size={18} color="#999" />
+                    </TouchableOpacity>
+                  </View>
+                  <View style={styles.programBar}>
+                    <View style={[styles.programBarFill, { width: `${percent}%` }]} />
+                  </View>
+                  <Text style={styles.programMeta}>{program.done} / {program.total} séances faites</Text>
+                  {program.next ? (
+                    <TouchableOpacity style={styles.programNext} onPress={() => startWorkout(program.next!.id)}>
+                      <View style={styles.programNextInfo}>
+                        <Text style={styles.programNextLabel}>Prochaine séance</Text>
+                        <Text style={styles.programNextName} numberOfLines={1}>{program.next.name}</Text>
+                      </View>
+                      <View style={styles.playButton}>
+                        <Play size={16} color="#fff" fill="#fff" />
+                      </View>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={styles.programDone}>Programme terminé, bravo ! Demande la suite à ton coach IA.</Text>
+                  )}
+                </View>
+              );
+            })}
+          </Animated.View>
+        )}
+
         <Animated.View entering={FadeInDown.delay(200).springify()}>
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Mes séances</Text>
@@ -317,7 +379,6 @@ export default function WorkoutsScreen() {
                       <TouchableOpacity
                         style={styles.archiveButton}
                         onPress={() => {
-                          console.log('👆 Clic sur bouton archiver');
                           handleArchiveWorkout(workout.id, workout.name);
                         }}
                       >
@@ -475,6 +536,75 @@ export default function WorkoutsScreen() {
 }
 
 const styles = StyleSheet.create({
+  programCard: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 16,
+    marginHorizontal: 20,
+    marginBottom: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  programHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  programName: {
+    flex: 1,
+    fontFamily: 'Inter-SemiBold',
+    fontSize: 16,
+    color: '#1E1E1E',
+  },
+  programBar: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#E8F5E9',
+    overflow: 'hidden',
+  },
+  programBarFill: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#648564',
+  },
+  programMeta: {
+    fontFamily: 'Inter-Regular',
+    fontSize: 13,
+    color: '#666',
+    marginTop: 6,
+  },
+  programNext: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#f0f0f0',
+  },
+  programNextInfo: {
+    flex: 1,
+    marginRight: 10,
+  },
+  programNextLabel: {
+    fontFamily: 'Inter-Regular',
+    fontSize: 12,
+    color: '#8E8E93',
+  },
+  programNextName: {
+    fontFamily: 'Inter-SemiBold',
+    fontSize: 15,
+    color: '#333',
+  },
+  programDone: {
+    fontFamily: 'Inter-Medium',
+    fontSize: 14,
+    color: '#648564',
+    marginTop: 12,
+  },
   container: {
     flex: 1,
     backgroundColor: '#f5f5f5',

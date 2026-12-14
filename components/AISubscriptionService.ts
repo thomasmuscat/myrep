@@ -16,7 +16,11 @@ export interface AISubscriptionPlan {
   price_monthly: number;
   features: string[];
   max_ai_calls_per_month: number;
+  /** Premium : conseil après chaque série. */
   has_series_feedback: boolean;
+  /** Coach et Premium : récap IA de fin de séance. */
+  has_session_recap: boolean;
+  /** Coach et Premium : coach IA et programmes. */
   has_session_generation: boolean;
   has_advanced_analytics: boolean;
 }
@@ -32,7 +36,15 @@ export interface UserAISubscription {
   plan?: AISubscriptionPlan;
 }
 
-export type AIFeature = 'series_feedback' | 'session_generation' | 'advanced_analytics';
+export type AIFeature = 'series_feedback' | 'session_recap' | 'session_generation' | 'advanced_analytics';
+
+/** Formule minimale qui inclut chaque fonctionnalité. */
+const REQUIRED_PLAN: Record<AIFeature, string> = {
+  series_feedback: 'Premium',
+  session_recap: 'Coach',
+  session_generation: 'Coach',
+  advanced_analytics: 'Coach',
+};
 
 const currentUserId = async () => (await supabase.auth.getSession()).data.session?.user.id ?? null;
 
@@ -75,11 +87,12 @@ class AISubscriptionService {
 
     const included = {
       series_feedback: plan.has_series_feedback,
+      session_recap: plan.has_session_recap,
       session_generation: plan.has_session_generation,
       advanced_analytics: plan.has_advanced_analytics,
     }[feature];
     if (!included) {
-      return { allowed: false, reason: `Cette fonctionnalité nécessite l'abonnement ${plan.name === 'free' ? 'Pro' : 'Premium'}` };
+      return { allowed: false, reason: `Cette fonctionnalité est incluse dans la formule ${REQUIRED_PLAN[feature]}` };
     }
 
     const remainingCalls = Math.max(0, plan.max_ai_calls_per_month - subscription.ai_calls_this_month);
@@ -87,6 +100,19 @@ class AISubscriptionService {
       return { allowed: false, reason: 'Limite mensuelle atteinte.', remainingCalls };
     }
     return { allowed: true, remainingCalls };
+  }
+
+  /** Fonctionnalités IA incluses dans la formule active (une seule lecture). */
+  async getFeatures(): Promise<Record<AIFeature, boolean>> {
+    const subscription = await this.getUserSubscription();
+    const plan = subscription?.plan;
+    const hasCalls = !!plan && subscription!.ai_calls_this_month < plan.max_ai_calls_per_month;
+    return {
+      series_feedback: hasCalls && !!plan?.has_series_feedback,
+      session_recap: hasCalls && !!plan?.has_session_recap,
+      session_generation: hasCalls && !!plan?.has_session_generation,
+      advanced_analytics: !!plan?.has_advanced_analytics,
+    };
   }
 
   async getRemainingCalls(): Promise<number> {
