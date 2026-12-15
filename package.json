@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "EXPO_NO_TELEMETRY=1 expo start --go",
     "start": "expo start --go",
+    "start:dev": "expo start --dev-client",
     "android": "expo start --go --android",
     "ios": "expo start --go --ios",
     "web": "expo start --web",
