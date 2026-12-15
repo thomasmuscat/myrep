@@ -18,6 +18,7 @@ import {
   decodeStatus,
   encodeControl,
 } from './protocol';
+import { LEGACY_UUIDS, LegacyAccelStream } from './legacyStream';
 import type {
   Availability,
   ConnectedDevice,
@@ -64,6 +65,11 @@ export class BleTransport implements DeviceTransport {
   private manager: BleManager | null = null;
   private device: BleDevice | null = null;
   private subscriptions: Subscription[] = [];
+  /**
+   * Boîtier PCB v1.5 (firmware 1.3.x) : pas de service MyRep v2 ni de commandes, seulement un flux
+   * de mesures (service 0x1234). L'application compte alors tout elle-même.
+   */
+  private legacy = false;
 
   private getManager(): BleManager | null {
     const plx = loadBlePlx();
@@ -122,7 +128,8 @@ export class BleTransport implements DeviceTransport {
         resolve();
       }, timeoutMs);
 
-      manager.startDeviceScan([UUIDS.service], { allowDuplicates: false }, (error, device) => {
+      // Pas de filtre par service : le boîtier PCB v1.5 n'annonce que son nom (« MyRep… »).
+      manager.startDeviceScan(null, { allowDuplicates: false }, (error, device) => {
         if (error) {
           clearTimeout(timer);
           manager.stopDeviceScan();
@@ -131,7 +138,8 @@ export class BleTransport implements DeviceTransport {
         }
         if (!device || seen.has(device.id)) return;
         const name = device.localName ?? device.name ?? '';
-        if (name && !name.startsWith(DEVICE_NAME_PREFIX)) return;
+        const advertisesService = device.serviceUUIDs?.some((u) => u.toLowerCase() === UUIDS.service) ?? false;
+        if (!name.startsWith(DEVICE_NAME_PREFIX) && !advertisesService) return;
         seen.add(device.id);
         onDevice({ id: device.id, name: name || 'Boîtier MyRep', rssi: device.rssi ?? null });
       });
@@ -166,31 +174,52 @@ export class BleTransport implements DeviceTransport {
     const battery = await readOptional(UUIDS.batteryService, UUIDS.batteryLevel);
     const firmware = await readOptional(UUIDS.deviceInfoService, UUIDS.firmwareRevision);
 
+    const services = await device.services();
+    const has = (uuid: string) => services.some((sv) => sv.uuid.toLowerCase() === uuid);
+    this.legacy = !has(UUIDS.service) && has(LEGACY_UUIDS.service);
+    if (!this.legacy && !has(UUIDS.service)) {
+      await device.cancelConnection().catch(() => undefined);
+      this.device = null;
+      throw new Error("Cet appareil n'est pas un boîtier MyRep (service Bluetooth introuvable).");
+    }
+
+    if (this.legacy) {
+      const stream = new LegacyAccelStream((packet) => callbacks.onAccel(packet));
+      this.subscriptions.push(
+        device.monitorCharacteristicForService(LEGACY_UUIDS.service, LEGACY_UUIDS.accel, (error, characteristic) => {
+          if (error || !characteristic?.value) return;
+          stream.pushNotification(base64ToBytes(characteristic.value), Date.now());
+        }),
+      );
+    } else {
+      this.subscriptions.push(
+        device.monitorCharacteristicForService(UUIDS.service, UUIDS.repEvent, (error, characteristic) => {
+          if (error || !characteristic?.value) return;
+          try {
+            callbacks.onRep(decodeRepEvent(base64ToBytes(characteristic.value)));
+          } catch (e) {
+            console.warn('[BLE] paquet RepEvent invalide', e);
+          }
+        }),
+        device.monitorCharacteristicForService(UUIDS.service, UUIDS.rawAccel, (error, characteristic) => {
+          if (error || !characteristic?.value) return;
+          try {
+            callbacks.onAccel(decodeAccelPacket(base64ToBytes(characteristic.value)));
+          } catch (e) {
+            console.warn('[BLE] paquet de mesures invalide', e);
+          }
+        }),
+        device.monitorCharacteristicForService(UUIDS.service, UUIDS.status, (error, characteristic) => {
+          if (error || !characteristic?.value) return;
+          callbacks.onStatus(decodeStatus(base64ToBytes(characteristic.value)));
+        }),
+      );
+    }
     this.subscriptions.push(
-      device.monitorCharacteristicForService(UUIDS.service, UUIDS.repEvent, (error, characteristic) => {
-        if (error || !characteristic?.value) return;
-        try {
-          callbacks.onRep(decodeRepEvent(base64ToBytes(characteristic.value)));
-        } catch (e) {
-          console.warn('[BLE] paquet RepEvent invalide', e);
-        }
-      }),
-      device.monitorCharacteristicForService(UUIDS.service, UUIDS.rawAccel, (error, characteristic) => {
-        if (error || !characteristic?.value) return;
-        try {
-          callbacks.onAccel(decodeAccelPacket(base64ToBytes(characteristic.value)));
-        } catch (e) {
-          console.warn('[BLE] paquet de mesures invalide', e);
-        }
-      }),
-      device.monitorCharacteristicForService(UUIDS.service, UUIDS.status, (error, characteristic) => {
-        if (error || !characteristic?.value) return;
-        callbacks.onStatus(decodeStatus(base64ToBytes(characteristic.value)));
-      }),
       device.onDisconnected((error) => {
         this.cleanup();
         callbacks.onDisconnected(error?.message);
-      })
+      }),
     );
 
     return {
@@ -217,6 +246,8 @@ export class BleTransport implements DeviceTransport {
 
   private async write(opcode: ControlOpcode, args: number[] = []) {
     if (!this.device) throw new Error('Aucun boîtier connecté');
+    // Boîtier PCB v1.5 : il envoie ses mesures en continu et n'accepte aucune commande.
+    if (this.legacy) return;
     await this.device.writeCharacteristicWithResponseForService(
       UUIDS.service,
       UUIDS.control,

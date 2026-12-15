@@ -68,6 +68,8 @@ export const DETECTOR_SETTINGS = {
   turnCalmMs2: 0.4,
   /** Mouvement minimal pour être une répétition (m) et durées limites (ms). */
   minDisplacementM: 0.08,
+  /** Une vraie répétition accélère la charge : en dessous, c'est de la dérive du capteur. */
+  minPeakAccelMs2: 0.12,
   minPhaseMs: 180,
   maxPhaseMs: 6000,
   /** En dessous de ce % de l'amplitude de référence : mouvement ignoré ; en dessous de partialPercent : demi-rep. */
@@ -109,6 +111,8 @@ interface Measured {
   activeStartMs: number;
   activeEndMs: number;
   arrivalRatio: number;
+  /** Plus forte accélération dans le sens du mouvement (m/s²) : une vraie montée pousse la charge vers le haut. */
+  peakAccel: number;
   horizontalRatio: number;
 }
 
@@ -434,7 +438,9 @@ export class RepDetector {
     for (let k = Math.max(a, b - Math.round(100 / Math.max(1, periodMs))); k <= b; k++) arrival = Math.max(arrival, c[k]);
     let vertEnergy = 0;
     let horizEnergy = 0;
+    let peakAccel = 0;
     for (let i = i0 + a; i <= i0 + b; i++) {
+      peakAccel = Math.max(peakAccel, this.vert[i] * dir);
       vertEnergy += this.vert[i] ** 2;
       horizEnergy += this.horiz[i] ** 2;
     }
@@ -446,6 +452,7 @@ export class RepDetector {
       activeStartMs: this.t[i0 + a],
       activeEndMs: this.t[i0 + b],
       arrivalRatio: peak > 0 ? arrival / peak : 0,
+      peakAccel,
       horizontalRatio: vertEnergy > 0 ? Math.sqrt(horizEnergy / vertEnergy) : Infinity,
     };
   }
@@ -472,6 +479,7 @@ export class RepDetector {
     if (m.durationMs < this.s.minPhaseMs) return verdict('ignored', 'mouvement trop bref');
     if (m.durationMs > this.s.maxPhaseMs) return verdict('ignored', 'mouvement trop lent pour une répétition');
     if (m.disp < this.s.minDisplacementM) return verdict('ignored', 'déplacement trop petit');
+    if (m.peakAccel < this.s.minPeakAccelMs2) return verdict('ignored', 'aucun effort réel (dérive du capteur)');
     if (m.horizontalRatio > this.s.maxHorizontalRatio) return verdict('ignored', 'mouvement surtout horizontal');
 
     const reference = this.reference ?? m.disp;

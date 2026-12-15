@@ -14,7 +14,7 @@
 
 export const PROTOCOL_VERSION = 2;
 /** Versions de paquets acceptées par l'application. */
-const ACCEPTED_VERSIONS = new Set([1, 2]);
+export const ACCEPTED_VERSIONS = new Set([1, 2]);
 
 /** Préfixe du nom annoncé par le boîtier (ex. « MyRep-3F2A »). */
 export const DEVICE_NAME_PREFIX = 'MyRep';

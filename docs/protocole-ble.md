@@ -99,3 +99,25 @@ Le Bluetooth ne fonctionne ni sur le web ni dans Expo Go. Il faut une build de d
 npx expo run:ios      # ou : npx expo run:android
 # ou, sans Mac : eas build --profile development --platform ios
 ```
+
+## Boîtier PCB v1.5 (nRF52832 + LIS2DH12, firmware 1.3.x)
+
+Le boîtier actuel n'implémente pas le service MyRep v2 : l'application le reconnaît à son nom (« MyRep… ») et à son service `0x1234`, puis lit la caractéristique `0x1235` (Notify). Il n'accepte aucune commande : StartSet, Calibrate, etc. sont ignorés, et l'application fait tout elle-même.
+
+| Firmware | Contenu d'une notification | Débit |
+|---|---|---|
+| 1.3.2 | texte `X:-30,Y:17,Z:985` (milli-g, 8 bits, 16 mg) | 10 Hz |
+| prototype « MyRepProto » | texte `-30;17;85` | ~10 Hz |
+| 1.4.0 (proposé) | paquet binaire AccelPacket v2 (voir plus haut) | 100 Hz, 12 bits, ±4 g |
+
+Pour le texte (`components/device/legacyStream.ts`) :
+- l'**unité** est déduite de la gravité : la norme médiane des 20 premières mesures vaut 1 g ;
+- l'**horloge** est reconstruite à partir du rythme d'arrivée des notifications ;
+- les mesures sont **ré-échantillonnées à 100 Hz** pour le détecteur.
+
+Ce que donne la simulation à 10 Hz / 16 mg (`tests/legacy-stream.test.ts`) :
+- reps comptées exactement, malgré les parasites ;
+- vitesse à ±15 % ;
+- environ 1 demi-répétition rapide sur 5 est écartée parce qu'elle est mesurée trop courte.
+
+Le firmware 1.4.0 corrige ces défauts : à 100 Hz, la simulation donne 100 % de bons comptages.
