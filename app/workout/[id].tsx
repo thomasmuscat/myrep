@@ -18,7 +18,10 @@ import {
 import { coachService, SeriesFeedback, SeriesPerformance, type TestSessionPayload } from '../../components/CoachService';
 import { DeviceManager, useDevice } from '../../components/device/DeviceManager';
 import type { RepEvent } from '../../components/device/protocol';
-import { analyzeSet, liveMetricsFrom, type SetSensorSummary } from '../../components/device/setAnalysis';
+import { analyzeSet, finalizeSetEvents, liveMetricsFrom, type SetSensorSummary } from '../../components/device/setAnalysis';
+import { useLiveMotion } from '../../components/session/live/useLiveMotion';
+import LiveSetPanel from '../../components/session/live/LiveSetPanel';
+import SetRecapCard, { type SetRecapData } from '../../components/session/live/SetRecapCard';
 import { decideNextSet, decisionPayload, type SetDecision } from '../../components/device/setDecision';
 import SetAnalysisCard from '../../components/session/SetAnalysisCard';
 import { saveSessionMPI } from '../../components/MPICalculationService';
@@ -32,7 +35,8 @@ function RepCounter({
   onNextSet,
   isManualMode,
   techniqueType,
-  liveMetrics = null
+  liveMetrics = null,
+  compact = false
 }: {
   currentReps: number,
   totalReps: number,
@@ -45,7 +49,9 @@ function RepCounter({
    * Mesures issues du capteur MyRep. `null` tant qu'aucun capteur réel n'est connecté :
    * on n'affiche alors AUCUNE vitesse/puissance/qualité plutôt que des valeurs inventées.
    */
-  liveMetrics?: { velocity: number; power: number; quality: number; fatigue: number } | null
+  liveMetrics?: { velocity: number; power: number; quality: number; fatigue: number } | null,
+  /** Le panneau « en direct » affiche déjà le compteur et les mesures : on ne garde que les boutons. */
+  compact?: boolean
 }) {
   const quality = liveMetrics?.quality ?? 0;
   const progress = useSharedValue(0);
@@ -98,6 +104,7 @@ function RepCounter({
 
   return (
     <View style={styles.repCounterContainer}>
+      {!compact && (<>
       <View style={styles.repCircleContainer}>
         <View style={styles.repCircleWrapper}>
           <View style={styles.repCircle}>
@@ -144,8 +151,9 @@ function RepCounter({
         </View>
       </View>
       </>)}
+      </>)}
 
-      {!!feedback && (
+      {!compact && !!feedback && (
         <View style={styles.feedbackContainer}>
           <Text style={styles.feedbackText}>{feedback}</Text>
         </View>
@@ -180,7 +188,8 @@ function RestTimer({
   onExtraSet,
   techniqueInfo,
   aiFeedback,
-  decision
+  decision,
+  recap
 }: {
   duration: number,
   onComplete: () => void,
@@ -197,7 +206,8 @@ function RestTimer({
     nextReps?: number | null,
     restSeconds?: number | null
   },
-  decision?: SetDecision | null
+  decision?: SetDecision | null,
+  recap?: SetRecapData | null
 }) {
   const [timeLeft, setTimeLeft] = useState(duration);
   const [weightInput, setWeightInput] = useState(currentExercise?.weight?.toString() || '0');
@@ -276,6 +286,8 @@ function RestTimer({
           onApply={onWeightChange}
         />
       )}
+
+      {recap && recap.events.length > 0 && <SetRecapCard data={recap} />}
 
       {aiFeedback && (aiFeedback.correction || aiFeedback.adjustment || aiFeedback.instruction) && (
         <View style={styles.aiFeedbackCard}>
@@ -535,6 +547,11 @@ export default function WorkoutScreen() {
 
   const setIsLive = !isResting && !isPaused && !loading && !workoutComplete && !!currentExercise;
 
+  // Mouvement de la charge en direct (courbe, jauge) et profil de vitesse de chaque rep (récap).
+  const { motion, frame: liveFrame } = useLiveMotion(setIsLive && !!sensorSource);
+  const tracesRef = useRef<number[][]>([]);
+  const [lastRecap, setLastRecap] = useState<SetRecapData | null>(null);
+
   // Indique au boîtier le début et la fin de chaque série (il ne compte que pendant une série).
   useEffect(() => {
     if (!sensorSource || !setIsLive || !currentExercise) return;
@@ -552,13 +569,16 @@ export default function WorkoutScreen() {
 
   const clearSetEvents = () => {
     setEventsRef.current = [];
+    tracesRef.current = [];
     setSetEvents([]);
   };
 
   /** Enregistre une série effectuée (uniquement si au moins une répétition a été comptée). */
   const recordSet = (exerciseName: string, setNumber: number, reps: number, weight: number): SetSensorSummary | undefined => {
     const events = setEventsRef.current;
+    const traces = tracesRef.current;
     clearSetEvents();
+    setLastRecap(sensorSource && events.length ? { events: finalizeSetEvents(events), traces } : null);
     if (reps <= 0) return undefined;
     const sensor = sensorSource && events.length
       ? analyzeSet(events, { loadKg: weight ?? 0, tempo: currentExercise?.tempo, bodyWeightKg, source: sensorSource }) ?? undefined
@@ -583,6 +603,7 @@ export default function WorkoutScreen() {
     if (isPaused || isResting || !currentExercise) return;
 
     if (event) {
+      tracesRef.current = [...tracesRef.current, motion.velocityTrace(event.deviceTimeMs, event.concentricMs)];
       setEventsRef.current = [...setEventsRef.current, event];
       setSetEvents(setEventsRef.current);
     }
@@ -1222,6 +1243,7 @@ export default function WorkoutScreen() {
             onSkipRest={completeRest}
             techniqueInfo={getTechniqueInfo()}
             decision={setDecision}
+            recap={lastRecap}
             aiFeedback={currentFeedback ? {
               correction: currentFeedback.correction,
               adjustment: currentFeedback.adjustment,
@@ -1282,6 +1304,16 @@ export default function WorkoutScreen() {
               </View>
             </View>
 
+            {sensorSource && (
+              <LiveSetPanel
+                frame={liveFrame}
+                events={setEvents}
+                count={currentReps}
+                target={currentExercise?.reps || 0}
+                title={`${currentExercise?.name ?? ''} · ${currentExercise?.weight ?? 0} kg`}
+              />
+            )}
+
             <SensorPanel
               tempo={currentExercise?.tempo}
               lastRep={setEvents[setEvents.length - 1] ?? null}
@@ -1289,6 +1321,7 @@ export default function WorkoutScreen() {
             />
 
             <RepCounter
+              compact={!!sensorSource}
               currentReps={currentReps}
               totalReps={currentExercise?.reps || 0}
               onComplete={moveToNextSet}

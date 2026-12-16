@@ -62,6 +62,11 @@ export class RawRepSource {
     return () => void this.verdictListeners.delete(listener);
   }
 
+  /** Amplitude de référence utilisée en ce moment (m), ou null. */
+  get referenceRomM(): number | null {
+    return this.detector?.referenceRomM ?? null;
+  }
+
   get isSetActive() {
     return this.detector !== null;
   }

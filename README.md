@@ -76,6 +76,11 @@ est dans l'application, en quatre étages :
    exercice ne sert qu'aux toutes premières reps, ou à voir qu'une série entière est en demi-reps
    (moins de 60 % de l'habitude). En fin de série, toutes les reps sont reclassées
    (`finalizeSetEvents`).
+   **Affichage en direct** (`components/session/live/`) : `liveMotion.ts` estime en continu la
+   position et la vitesse de la charge à partir des mesures brutes, et l'écran est redessiné environ
+   15 fois par seconde. Trois vues au choix, mémorisées : Courbe, Jauge, Distance (plein écran).
+   Pendant le repos, le récap de série affiche les courbes de vitesse réelles de chaque rep et
+   l'amplitude rep par rep.
 2. **Mesure de série** — `components/device/setAnalysis.ts` : vitesse de chaque rep, perte de
    vitesse, amplitude, demi-reps, rebonds, balancements, tempo, puissance, qualité.
 3. **Décision** — `components/device/setDecision.ts` : règles fixes (fin de série qui ralentit →
