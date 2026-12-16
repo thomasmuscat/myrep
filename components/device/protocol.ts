@@ -86,6 +86,10 @@ export interface RepEvent {
   /** Amplitude en % de la référence calibrée (100 = amplitude complète). */
   romPercent: number;
   flags: number;
+  /** Amplitude mesurée en mètres (algorithme de l'app ; absent des paquets du boîtier). */
+  romM?: number;
+  /** Référence mémorisée pour l'exercice au début de la série, en mètres. */
+  priorRomM?: number | null;
 }
 
 export interface DeviceStatus {

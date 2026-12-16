@@ -7,6 +7,7 @@
  * tests/lab-recordings.test.ts, qui rejoue automatiquement tout fichier placé dans
  * tests/recordings/).
  */
+import { finalizeSetEvents } from './setAnalysis';
 import { RepDetector, type AccelSample, type MovementVerdict } from './repDetector';
 import { concentricDirectionFor } from './rawRepSource';
 import type { RepEvent } from './protocol';
@@ -67,16 +68,17 @@ export function scoreRecording(recording: LabRecording): RecordingScore {
   const samples = recording.samples.map(([t, x, y, z]) => ({ t, x, y, z }));
   for (let i = 0; i < samples.length; i += 10) detector.push(samples.slice(i, i + 10));
   detector.flush();
+  const finalReps = finalizeSetEvents(reps);
 
   const expectedReps = recording.labels.filter((l) => l.kind === 'rep' || l.kind === 'partial').length;
   const expectedPartials = recording.labels.filter((l) => l.kind === 'partial').length;
-  const detectedPartials = reps.filter((r) => (r.flags & REP_FLAGS.partial) !== 0).length;
+  const detectedPartials = finalReps.filter((r) => (r.flags & REP_FLAGS.partial) !== 0).length;
   return {
     expectedReps,
     expectedPartials,
     detectedReps: reps.length,
     detectedPartials,
     errors: Math.abs(reps.length - expectedReps) + Math.abs(detectedPartials - expectedPartials),
-    reps,
+    reps: finalReps,
   };
 }

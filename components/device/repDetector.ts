@@ -24,6 +24,7 @@
  * L'amplitude de référence de chaque exercice s'apprend toute seule (meilleures reps de la
  * première série) : aucune calibration manuelle n'est nécessaire.
  */
+import { referenceFor, confirmedReference } from './amplitudeReference';
 import { REP_FLAGS, type RepEvent } from './protocol';
 
 const G = 9.81;
@@ -67,7 +68,7 @@ export const DETECTOR_SETTINGS = {
   /** Accélération (m/s²) sous laquelle la barre est considérée à l'arrêt à un retournement (pause). */
   turnCalmMs2: 0.4,
   /** Mouvement minimal pour être une répétition (m) et durées limites (ms). */
-  minDisplacementM: 0.08,
+  minDisplacementM: 0.06,
   /** Une vraie répétition accélère la charge : en dessous, c'est de la dérive du capteur. */
   minPeakAccelMs2: 0.12,
   minPhaseMs: 180,
@@ -81,8 +82,6 @@ export const DETECTOR_SETTINGS = {
   /** Rebond : pause en bas très courte et barre encore lancée en arrivant en bas (part du pic de vitesse). */
   bounceMaxPauseMs: 80,
   bounceArrivalRatio: 0.45,
-  /** Nombre de reps complètes servant à apprendre l'amplitude de référence. */
-  learnReps: 2,
 };
 
 /** Une phase est « en mouvement » tant que la vitesse dépasse cette part de son pic. */
@@ -173,11 +172,6 @@ class StreamingLowPass {
   }
 }
 
-const median = (values: number[]) => {
-  const s = [...values].sort((a, b) => a - b);
-  return s.length ? s[Math.floor(s.length / 2)] : 0;
-};
-
 const round = (value: number, digits: number) => {
   const f = 10 ** digits;
   return Math.round(value * f) / f;
@@ -191,7 +185,10 @@ export class RepDetector {
   private readonly s = DETECTOR_SETTINGS;
   private readonly dir: 1 | -1;
   private reference: number | null;
-  private learned: number[] = [];
+  /** Référence mémorisée pour l'exercice (séances précédentes). */
+  private readonly prior: number | null;
+  /** Amplitude de chaque rep comptée dans la série. */
+  private amplitudes: number[] = [];
 
   private t: number[] = [];
   private vert: number[] = [];
@@ -212,7 +209,8 @@ export class RepDetector {
 
   constructor(private options: DetectorOptions = {}) {
     this.dir = options.concentricDirection ?? 1;
-    this.reference = options.referenceRomM ?? null;
+    this.prior = options.referenceRomM && options.referenceRomM > 0 ? options.referenceRomM : null;
+    this.reference = this.prior;
   }
 
   get referenceRomM() {
@@ -508,23 +506,22 @@ export class RepDetector {
       peakVelocity: round(m.peak, 3),
       romPercent: Math.round(romPercent),
       flags,
+      romM: round(m.disp, 3),
+      priorRomM: this.prior,
     };
     verdict(partial ? 'partial' : 'rep', undefined, event.romPercent);
     this.options.onRep?.(event);
-    this.learn(m.disp, partial);
+    this.learn(m.disp);
   }
 
-  /** Apprend l'amplitude de référence sur les premières reps complètes (et la relève si on fait mieux). */
-  private learn(disp: number, partial: boolean) {
-    if (partial) return;
-    if (this.learned.length < this.s.learnReps) {
-      this.learned.push(disp);
-      this.reference = median(this.learned);
-      if (this.learned.length === this.s.learnReps) this.options.onReference?.(this.reference);
-    } else if (disp > (this.reference ?? 0) * 1.08) {
-      // Amplitude nettement plus grande : la référence était trop courte.
-      this.reference = round((this.reference ?? disp) * 0.7 + disp * 0.3, 3);
-      this.options.onReference?.(this.reference);
-    }
+  /**
+   * Met à jour la référence avec la rep qui vient d'être comptée : c'est la hauteur des reps que
+   * l'on répète dans cette série (voir amplitudeReference.ts). Elle peut monter ET descendre.
+   */
+  private learn(disp: number) {
+    this.amplitudes.push(disp);
+    this.reference = referenceFor(this.amplitudes, this.prior);
+    const confirmed = confirmedReference(this.amplitudes);
+    if (confirmed !== null) this.options.onReference?.(round(confirmed, 3));
   }
 }

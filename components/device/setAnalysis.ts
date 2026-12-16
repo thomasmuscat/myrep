@@ -2,6 +2,8 @@
  * Analyse d'une série à partir des répétitions mesurées par le boîtier.
  * Formules standard de l'entraînement basé sur la vitesse (VBT).
  */
+import { referenceFor } from './amplitudeReference';
+import { DETECTOR_SETTINGS } from './repDetector';
 import { calculateAmplitudeFactor, calculateMPIScores, calculateRegularityFactor } from '../mpiFormulas';
 import { REP_FLAGS, parseTempo, tempoAdherence, type RepEvent } from './protocol';
 import type { TransportKind } from './types';
@@ -44,6 +46,22 @@ export interface LiveMetrics {
   fatigue: number;
 }
 
+/**
+ * Fin de série : on reclasse toutes les reps avec la référence de la série entière (2 reps de même
+ * hauteur au minimum). Pendant la série, les premières reps ont été jugées avec moins d'information.
+ */
+export function finalizeSetEvents(events: RepEvent[]): RepEvent[] {
+  const amplitudes = events.map((e) => e.romM).filter((a): a is number => typeof a === 'number' && a > 0);
+  if (amplitudes.length !== events.length) return events; // reps comptées par le boîtier lui-même
+  const reference = referenceFor(amplitudes, events[0]?.priorRomM ?? null);
+  if (!reference) return events;
+  return events.map((e) => {
+    const romPercent = Math.round(Math.min(150, ((e.romM as number) / reference) * 100));
+    const partial = romPercent < DETECTOR_SETTINGS.partialPercent;
+    return { ...e, romPercent, flags: partial ? e.flags | REP_FLAGS.partial : e.flags & ~REP_FLAGS.partial };
+  });
+}
+
 const avg = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
 
 export function analyzeSet(
@@ -51,6 +69,7 @@ export function analyzeSet(
   options: { loadKg: number; tempo?: string | null; bodyWeightKg?: number | null; source: TransportKind }
 ): SetSensorSummary | null {
   if (events.length === 0) return null;
+  events = finalizeSetEvents(events);
 
   const velocities = events.map((e) => e.meanVelocity);
   const meanVelocity = avg(velocities);

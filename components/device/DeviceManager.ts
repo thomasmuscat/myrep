@@ -22,7 +22,8 @@ import type {
 } from './types';
 
 const STORAGE_KEY = 'myrep.device.v1';
-const REFERENCE_KEY = 'myrep.rom.v1';
+// v2 : les références v1 pouvaient être gonflées (elles ne faisaient que monter) ; on repart à zéro.
+const REFERENCE_KEY = 'myrep.rom.v2';
 
 /** Amplitudes de référence apprises, par exercice : en mémoire, sauvegardées sur le téléphone. */
 function persistentReferenceStore(): ReferenceStore {

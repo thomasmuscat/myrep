@@ -67,7 +67,15 @@ est dans l'application, en quatre étages :
 1. **Détection** — `components/device/repDetector.ts` : verticale (gravité), vitesse sans dérive
    (filtre passe-haut à phase nulle), retournements placés sur les pauses ou les pics
    d'accélération, puis mesure de chaque montée : répétition, demi-répétition ou geste parasite
-   ignoré. L'amplitude de chaque exercice s'apprend toute seule. Réglages : `DETECTOR_SETTINGS`.
+   ignoré. Réglages : `DETECTOR_SETTINGS`.
+   **Amplitude de référence, sans étape de calibration** (`amplitudeReference.ts`) : une rep
+   complète est un mouvement qu'on répète, donc la référence est la plus grande amplitude retrouvée
+   sur au moins 2 reps de même hauteur (± 20 %). Un geste isolé, comme sortir ou reposer la barre,
+   ne compte pas. La médiane des reps pleines (70 à 120 % de cette amplitude) absorbe le bruit de
+   mesure. La référence vient de la série en cours, elle peut monter ou descendre. La mémoire par
+   exercice ne sert qu'aux toutes premières reps, ou à voir qu'une série entière est en demi-reps
+   (moins de 60 % de l'habitude). En fin de série, toutes les reps sont reclassées
+   (`finalizeSetEvents`).
 2. **Mesure de série** — `components/device/setAnalysis.ts` : vitesse de chaque rep, perte de
    vitesse, amplitude, demi-reps, rebonds, balancements, tempo, puissance, qualité.
 3. **Décision** — `components/device/setDecision.ts` : règles fixes (fin de série qui ralentit →
