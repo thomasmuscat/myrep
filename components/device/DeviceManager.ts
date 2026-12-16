@@ -40,6 +40,12 @@ function persistentReferenceStore(): ReferenceStore {
       values = { ...values, [key(name)]: rom };
       AsyncStorage.setItem(REFERENCE_KEY, JSON.stringify(values)).catch(() => undefined);
     },
+    all: () => Object.fromEntries(Object.entries(values).filter(([, v]) => v > 0)),
+    remove: (name) => {
+      const { [key(name)]: _removed, ...rest } = values;
+      values = rest;
+      AsyncStorage.setItem(REFERENCE_KEY, JSON.stringify(values)).catch(() => undefined);
+    },
   };
 }
 const SCAN_TIMEOUT_MS = 8000;
@@ -71,8 +77,9 @@ class DeviceManagerImpl {
   private repListeners = new Set<RepListener>();
   private restored = false;
   /** Comptage des répétitions à partir des mesures brutes de l'accéléromètre. */
+  private readonly references = persistentReferenceStore();
   readonly raw = new RawRepSource({
-    store: persistentReferenceStore(),
+    store: this.references,
     onRep: (event) => this.repListeners.forEach((l) => l(event, this.snapshot.mode)),
   });
 
@@ -233,6 +240,18 @@ class DeviceManagerImpl {
     this.raw.endSet();
     if (!this.isConnected) return;
     await this.transport.endSet().catch((e) => console.warn('[Device] endSet', e));
+  }
+
+  /** Amplitudes apprises par exercice (mètres), pour le profil. */
+  learnedAmplitudes(): { exercise: string; romM: number }[] {
+    return Object.entries(this.references.all?.() ?? {})
+      .map(([exercise, romM]) => ({ exercise: exercise.charAt(0).toUpperCase() + exercise.slice(1), romM }))
+      .sort((a, b) => a.exercise.localeCompare(b.exercise, 'fr'));
+  }
+
+  /** Oublie l'amplitude d'un exercice : elle sera réapprise dès les 2 premières reps semblables. */
+  forgetAmplitude(exercise: string) {
+    this.references.remove?.(exercise);
   }
 
   /** Recalibrer = oublier l'amplitude apprise de l'exercice en cours : elle sera réapprise. */

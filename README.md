@@ -119,3 +119,13 @@ simulateur sont des séances de test : rien n'est enregistré.
   Les prix sont provisoires ; le paiement n'est pas encore branché.
 - Secret obligatoire : `ANTHROPIC_API_KEY` (Supabase › Edge Functions › Secrets), créée sur platform.claude.com. Jamais dans l'app.
 - Authentication › URL Configuration › Redirect URLs : `myrep://auth/reset-password`.
+
+## Ce que la vitesse révèle sur la durée (`components/velocityProfile.ts`)
+
+Chaque série mesurée par le boîtier est gardée dans l'historique, avec sa charge et la vitesse de sa meilleure rep. L'application en tire, sans rien demander de plus :
+- le **profil charge-vitesse** de chaque exercice : une droite, qui descend quand la charge monte ;
+- le **1RM estimé sans test de max** (écran MPI) : la charge où la droite atteint la vitesse d'une rep maximale, propre à chaque exercice (0,30 m/s au squat, 0,17 m/s au développé couché…) ;
+- la **force à charge égale** (écran Stats et accueil) : la vitesse ramenée à une même charge, semaine après semaine ;
+- la **forme mesurée** (accueil) : la dernière séance comparée à ce que le profil prévoyait.
+
+Les séances au simulateur ne comptent jamais. Les trophées de la catégorie **Boîtier MyRep** (Série parfaite, Métronome, Éclair, Force prouvée) sont calculés à partir des mêmes mesures.

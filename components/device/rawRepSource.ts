@@ -10,6 +10,10 @@ import type { SetConfig } from './types';
 export interface ReferenceStore {
   get(exerciseName: string): number | null;
   set(exerciseName: string, romM: number): void;
+  /** Toutes les amplitudes apprises (nom d'exercice en minuscules → mètres). */
+  all?(): Record<string, number>;
+  /** Oublie l'amplitude d'un exercice : elle sera réapprise à la prochaine série. */
+  remove?(exerciseName: string): void;
 }
 
 export const memoryReferenceStore = (): ReferenceStore => {
@@ -20,6 +24,8 @@ export const memoryReferenceStore = (): ReferenceStore => {
       return value && value > 0 ? value : null;
     },
     set: (name, rom) => void map.set(name.trim().toLowerCase(), rom),
+    all: () => Object.fromEntries([...map.entries()].filter(([, v]) => v > 0)),
+    remove: (name) => void map.delete(name.trim().toLowerCase()),
   };
 };
 

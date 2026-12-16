@@ -26,6 +26,8 @@ import { decideNextSet, decisionPayload, type SetDecision } from '../../componen
 import SetAnalysisCard from '../../components/session/SetAnalysisCard';
 import { saveSessionMPI } from '../../components/MPICalculationService';
 import SensorPanel from '../../components/session/SensorPanel';
+import { getVibratePref } from '../../components/session/sessionPrefs';
+import { REP_FLAGS } from '../../components/device/protocol';
 
 function RepCounter({
   currentReps,
@@ -599,6 +601,11 @@ export default function WorkoutScreen() {
    * Tant que le boîtier MyRep n'est pas réellement connecté (BluetoothManager est
    * aujourd'hui une simulation), aucune mesure biomécanique n'est générée ici.
    */
+  const vibrateRef = useRef(true);
+  useEffect(() => {
+    getVibratePref().then((on) => (vibrateRef.current = on)).catch(() => {});
+  }, []);
+
   const countRep = (event?: RepEvent) => {
     if (isPaused || isResting || !currentExercise) return;
 
@@ -615,7 +622,14 @@ export default function WorkoutScreen() {
     }
     setLastRepTime(now);
 
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (vibrateRef.current) {
+      // Rep complète : vibration courte. Demi-rep : double vibration d'alerte.
+      const partial = event ? (event.flags & REP_FLAGS.partial) !== 0 : false;
+      (partial
+        ? Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning)
+        : Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+      ).catch(() => {});
+    }
 
     if (currentExercise.reps === 0) {
       setCurrentReps(prev => prev + 1);

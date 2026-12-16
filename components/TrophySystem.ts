@@ -10,8 +10,12 @@
 import { getWorkoutHistory, WorkoutHistory } from './WorkoutStorage';
 import { exerciseMaxWeight, exerciseReps, maxDayStreak } from './WorkoutMetrics';
 import { TrophyCategory, TrophyTier } from './TrophyIcons';
+import { measuredExercises, strengthTrend, velocityPoints } from './velocityProfile';
 
-export type TrophyMetric = 'workouts' | 'reps' | 'weight' | 'minutes' | 'days';
+export type TrophyMetric =
+  | 'workouts' | 'reps' | 'weight' | 'minutes' | 'days'
+  // Mesures du boîtier (séries enregistrées avec le vrai boîtier, jamais le simulateur)
+  | 'perfect_sessions' | 'steady_sets' | 'best_velocity_cms' | 'strength_gain';
 
 export interface TrophyCondition {
   type: 'count' | 'value' | 'streak' | 'time';
@@ -209,8 +213,58 @@ export const trophiesData: TrophyDefinition[] = [
     category: TrophyCategory.TEMPS,
     tier: TrophyTier.PLATINUM,
     condition: { type: 'time', target: 5000, metric: 'minutes' }
+  },
+
+  // Trophées du boîtier MyRep : ce que seule la mesure de la vitesse permet de savoir
+  {
+    id: 'boitier_1',
+    name: 'Série parfaite',
+    description: 'Une séance d\'au moins 3 séries mesurées, sans aucune demi-rep',
+    category: TrophyCategory.BOITIER,
+    tier: TrophyTier.BRONZE,
+    condition: { type: 'count', target: 1, metric: 'perfect_sessions' }
+  },
+  {
+    id: 'boitier_2',
+    name: 'Métronome',
+    description: '5 séries d\'une même séance avec moins de 10 % de perte de vitesse',
+    category: TrophyCategory.BOITIER,
+    tier: TrophyTier.SILVER,
+    condition: { type: 'count', target: 5, metric: 'steady_sets' }
+  },
+  {
+    id: 'boitier_3',
+    name: 'Éclair',
+    description: 'Une rep à plus de 1 m/s avec au moins 20 kg',
+    category: TrophyCategory.BOITIER,
+    tier: TrophyTier.GOLD,
+    condition: { type: 'value', target: 100, metric: 'best_velocity_cms' }
+  },
+  {
+    id: 'boitier_4',
+    name: 'Force prouvée',
+    description: '+10 % de vitesse à charge égale en 8 semaines sur un exercice',
+    category: TrophyCategory.BOITIER,
+    tier: TrophyTier.PLATINUM,
+    condition: { type: 'value', target: 10, metric: 'strength_gain' }
   }
 ];
+
+/** Statistiques du boîtier pour une séance (séries du vrai boîtier uniquement). */
+function sensorStats(entry: WorkoutHistory) {
+  const sets = entry.exercises.flatMap((ex) => ex.performed_sets ?? []).filter((s) => s.sensor && s.sensor.source !== 'simulator');
+  return {
+    perfect: sets.length >= 3 && sets.every((s) => (s.sensor?.partialReps ?? 0) === 0),
+    steady: sets.filter((s) => (s.sensor?.velocityLossPercent ?? 100) < 10).length,
+    bestCms: Math.round(Math.max(0, ...sets.filter((s) => s.weight >= 20).map((s) => s.sensor?.bestVelocity ?? 0)) * 100),
+  };
+}
+
+/** Meilleure progression de vitesse à charge égale (%), tous exercices confondus. */
+function bestStrengthGain(history: WorkoutHistory[], now: Date): number {
+  const points = velocityPoints(history);
+  return Math.max(0, ...measuredExercises(points).map((name) => strengthTrend(points, name, now)?.gainPercent ?? 0));
+}
 
 // Initialiser les trophées pour un nouvel utilisateur
 /**
@@ -220,7 +274,10 @@ export const trophiesData: TrophyDefinition[] = [
 export function computeTrophies(history: WorkoutHistory[]): Trophy[] {
   const chronological = [...history].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   const unlockedAt = new Map<string, string>();
-  const totals = { workouts: 0, reps: 0, weight: 0, minutes: 0, days: 0 };
+  const totals: Record<TrophyMetric, number> = {
+    workouts: 0, reps: 0, weight: 0, minutes: 0, days: 0,
+    perfect_sessions: 0, steady_sets: 0, best_velocity_cms: 0, strength_gain: 0,
+  };
 
   chronological.forEach((entry, index) => {
     totals.workouts += 1;
@@ -230,6 +287,13 @@ export function computeTrophies(history: WorkoutHistory[]): Trophy[] {
       totals.weight = Math.max(totals.weight, exerciseMaxWeight(ex));
     });
     totals.days = maxDayStreak(chronological.slice(0, index + 1));
+    const sensor = sensorStats(entry);
+    if (sensor.perfect) totals.perfect_sessions += 1;
+    totals.steady_sets = Math.max(totals.steady_sets, sensor.steady);
+    totals.best_velocity_cms = Math.max(totals.best_velocity_cms, sensor.bestCms);
+    if (sensor.steady > 0 || sensor.bestCms > 0) {
+      totals.strength_gain = Math.max(totals.strength_gain, bestStrengthGain(chronological.slice(0, index + 1), new Date(entry.date)));
+    }
 
     trophiesData.forEach((t) => {
       const value = totals[t.condition.metric as TrophyMetric] ?? 0;

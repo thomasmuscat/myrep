@@ -2,7 +2,7 @@
  * Icône de trophée dessinée localement (remplace les images Flaticon chargées depuis
  * Internet : licence non vérifiée et icônes absentes hors connexion).
  */
-import { Activity, Award, Clock, Crown, Dumbbell, Flame, Medal, Repeat, Target, TrendingUp, Trophy, Zap } from 'lucide-react-native';
+import { Activity, Award, Clock, Crown, Dumbbell, Flame, Gauge, Medal, Repeat, Target, TrendingUp, Trophy, Zap } from 'lucide-react-native';
 import { TrophyCategory, TrophyTier } from './TrophyIcons';
 
 export const TROPHY_TIER_COLORS: Record<TrophyTier, string> = {
@@ -23,6 +23,7 @@ const CATEGORY_ICONS: Record<TrophyCategory, typeof Trophy> = {
   [TrophyCategory.SPECIALISATION]: Medal,
   [TrophyCategory.TEMPS]: Clock,
   [TrophyCategory.MOTIVATION]: Award,
+  [TrophyCategory.BOITIER]: Gauge,
 };
 
 export default function TrophyBadge({ category, tier, size = 28 }: { category: TrophyCategory; tier: TrophyTier; size?: number }) {

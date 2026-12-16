@@ -7,6 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { heroGradient } from '@/constants/theme';
 import { useFocusEffect } from 'expo-router';
 import { getWorkoutHistory, WorkoutHistory, deleteHistoryEntry } from '../../components/WorkoutStorage';
+import { StrengthCard } from '../../components/progress/VelocityCards';
 import { summarizeHistory, exerciseReps, exerciseSets } from '../../components/WorkoutMetrics';
 
 
@@ -200,6 +201,11 @@ export default function HistoryScreen() {
         contentContainerStyle={styles.scrollContent}
       >
         <View style={styles.whiteContentContainer}>
+          <Animated.View entering={FadeInDown.delay(80).springify()}>
+            <View style={{ marginHorizontal: 24 }}>
+              <StrengthCard history={workoutHistory} />
+            </View>
+          </Animated.View>
           <Animated.View entering={FadeInDown.delay(100).springify()}>
             <View style={styles.historyStatsCard}>
               <View style={styles.historyStatsRow}>

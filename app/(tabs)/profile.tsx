@@ -10,10 +10,10 @@ import { getProfile } from '../../components/SupabaseProfileService';
 import { getUserTrophies, Trophy as TrophyType } from '../../components/TrophySystem';
 import { TrophyCategory, TrophyTier } from '../../components/TrophyIcons';
 import TrophyBadge from '../../components/TrophyBadge';
+import DeviceAndSessionCard from '../../components/profile/DeviceAndSessionCard';
 import { aiSubscriptionService, AISubscriptionPlan, UserAISubscription } from '../../components/AISubscriptionService';
 import { getWorkoutHistory } from '../../components/WorkoutStorage';
 import { summarizeHistory } from '../../components/WorkoutMetrics';
-import { useDevice } from '../../components/device/DeviceManager';
 
 // Interface pour les données du profil utilisateur
 interface UserProfile {
@@ -40,8 +40,6 @@ export default function ProfileScreen() {
   const [currentSubscription, setCurrentSubscription] = useState<UserAISubscription | null>(null);
   const [remainingCalls, setRemainingCalls] = useState<number>(0);
   const [activity, setActivity] = useState({ reps: 0, workouts: 0 });
-  const deviceSnapshot = useDevice();
-  const connectedDevice = deviceSnapshot.status === 'connected' ? deviceSnapshot.device : null;
 
   // Rechargé à chaque affichage : les modifications faites dans « Modifier le profil »
   // apparaissent désormais immédiatement au retour sur cet écran.
@@ -569,29 +567,9 @@ export default function ProfileScreen() {
         </Animated.View>
         
         <Animated.View entering={FadeInDown.delay(400).springify()}>
-          <View style={styles.deviceContainer}>
-            <Text style={styles.deviceTitle}>Appareils connectés</Text>
-            
-            <View style={styles.deviceCard}>
-              <View style={styles.deviceInfo}>
-                <Text style={styles.deviceName}>{connectedDevice?.name ?? 'Boîtier MyRep'}</Text>
-                <Text style={styles.deviceStatus}>
-                  {connectedDevice
-                    ? connectedDevice.transport === 'simulator' ? 'Simulateur connecté' : 'Connecté'
-                    : 'Aucun boîtier connecté'}
-                </Text>
-              </View>
-              <TouchableOpacity style={styles.deviceButton} onPress={() => router.push('/workout/connect-device')}>
-                <Text style={styles.deviceButtonText}>Gérer</Text>
-              </TouchableOpacity>
-            </View>
-            
-            <TouchableOpacity style={styles.addDeviceButton} onPress={() => router.push('/workout/connect-device')}>
-              <Text style={styles.addDeviceText}>+ Ajouter un nouvel appareil</Text>
-            </TouchableOpacity>
-          </View>
+          <DeviceAndSessionCard />
         </Animated.View>
-        
+
         <View style={styles.versionContainer}>
           <Text style={styles.versionText}>MyRep App v1.0.0</Text>
         </View>

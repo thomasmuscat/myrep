@@ -12,12 +12,16 @@ import { getRecentTrophies, RecentTrophy } from '../../components/TrophySystem';
 import TrophyBadge from '../../components/TrophyBadge';
 import * as WorkoutStorage from '../../components/WorkoutStorage';
 import { summarizeHistory, weeklyAverage, currentWeekByDay } from '../../components/WorkoutMetrics';
+import HomeInsights from '../../components/home/HomeInsights';
 
 export default function HomeScreen() {
   const [userName, setUserName] = useState('');
   const [recentWorkouts, setRecentWorkouts] = useState<WorkoutStorage.WorkoutWithExercises[]>([]);
   const [loading, setLoading] = useState(true);
   const [recentTrophies, setRecentTrophies] = useState<RecentTrophy[]>([]);
+  const [allHistory, setAllHistory] = useState<WorkoutStorage.WorkoutHistory[]>([]);
+  const [allWorkouts, setAllWorkouts] = useState<WorkoutStorage.WorkoutWithExercises[]>([]);
+  const [programNames, setProgramNames] = useState<Record<string, string>>({});
   const [weeklyProgress, setWeeklyProgress] = useState<number[]>([0, 0, 0, 0, 0, 0, 0]);
   /** Index du jour courant, lundi = 0. */
   const [activeDay, setActiveDay] = useState<number>((new Date().getDay() + 6) % 7);
@@ -78,11 +82,14 @@ export default function HomeScreen() {
         new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
       );
 
-      // Prendre les 3 premières séances
-      setRecentWorkouts(sorted.slice(0, 3));
+      // Prendre les 3 premières séances (hors séances de programme, montrées dans « Séance du jour »)
+      setRecentWorkouts(sorted.filter((w) => !w.programId).slice(0, 3));
+      setAllWorkouts(sorted);
+      WorkoutStorage.getProgramNames().then(setProgramNames).catch(() => {});
       
       // Charger l'historique des séances effectuées
       const history = await WorkoutStorage.getWorkoutHistory();
+      setAllHistory(history);
       
       // Calculer les statistiques en utilisant l'historique des séances
       calculateStats(history);
@@ -182,6 +189,9 @@ export default function HomeScreen() {
             </Animated.View>
 
             <View style={styles.whiteContentContainer}>
+              <Animated.View entering={FadeInDown.delay(125).springify()}>
+                <HomeInsights history={allHistory} workouts={allWorkouts} programNames={programNames} />
+              </Animated.View>
               <Animated.View entering={FadeInDown.delay(150).springify()}>
                 <View style={styles.statsRow}>
                   <View style={styles.statCard}>

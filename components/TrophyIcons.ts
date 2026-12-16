@@ -12,7 +12,8 @@ export enum TrophyCategory {
   PERFORMANCE = 'Performance',
   SPECIALISATION = 'Spécialisation',
   TEMPS = 'Temps',
-  MOTIVATION = 'Motivation'
+  MOTIVATION = 'Motivation',
+  BOITIER = 'Boîtier MyRep'
 }
 
 export enum TrophyTier {

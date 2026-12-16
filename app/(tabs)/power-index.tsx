@@ -1,4 +1,7 @@
 import { useState, useCallback } from 'react';
+import { getWorkoutHistory, WorkoutHistory } from '../../components/WorkoutStorage';
+import { heroGradient } from '@/constants/theme';
+import { OneRmCard } from '../../components/progress/VelocityCards';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { TrendingUp, Award, Zap, Target, Activity, Users, ChevronRight, Flame, BarChart3 } from 'lucide-react-native';
@@ -22,6 +25,7 @@ export default function PowerIndexScreen() {
   const [mpiHistory, setMpiHistory] = useState<{ date: string; mpiBasic: number }[]>([]);
   const [exerciseBenchmarks, setExerciseBenchmarks] = useState<MPIExerciseBenchmark[]>([]);
   const [userRank, setUserRank] = useState<{ rank: number; totalUsers: number; percentile: number } | null>(null);
+  const [workoutHistory, setWorkoutHistory] = useState<WorkoutHistory[]>([]);
 
   const loadMPIData = async () => {
     try {
@@ -29,6 +33,7 @@ export default function PowerIndexScreen() {
       const user = await getCurrentUser();
       if (!user) return;
 
+      getWorkoutHistory().then(setWorkoutHistory).catch(() => {});
       const [profile, history, benchmarks, rank] = await Promise.all([
         getUserMPIProfile(user.id),
         getMPIHistory(user.id, 30),
@@ -103,7 +108,7 @@ export default function PowerIndexScreen() {
         {/* Main MPI Score Card */}
         <Animated.View entering={FadeInDown.delay(100).duration(400)}>
           <LinearGradient
-            colors={['#1a1a2e', '#16213e']}
+            colors={heroGradient}
             style={styles.mainScoreCard}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
@@ -149,6 +154,11 @@ export default function PowerIndexScreen() {
           </LinearGradient>
         </Animated.View>
 
+        {/* 1RM estimé à partir du profil charge-vitesse (boîtier) */}
+        <Animated.View entering={FadeInDown.delay(150).duration(400)}>
+          <OneRmCard history={workoutHistory} />
+        </Animated.View>
+
         {/* Ranking Card */}
         {userRank && (
           <Animated.View entering={FadeInDown.delay(200).duration(400)}>
@@ -158,7 +168,7 @@ export default function PowerIndexScreen() {
               activeOpacity={0.8}
             >
               <LinearGradient
-                colors={['#2d3250', '#424769']}
+                colors={heroGradient}
                 style={styles.rankingGradient}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
