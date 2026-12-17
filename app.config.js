@@ -15,7 +15,7 @@ export default {
     splash: {
       image: './assets/images/splash.png',
       resizeMode: 'contain',
-      backgroundColor: '#ffffff',
+      backgroundColor: '#648564',
     },
     assetBundlePatterns: ['**/*'],
     ios: {
