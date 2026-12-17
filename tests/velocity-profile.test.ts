@@ -94,3 +94,26 @@ test('pastilles : séance du jour et nouveau trophée', () => {
   assert.ok(badgesFor(h, daysAgo(0.5), daysAgo(2), NOW).profile);
   assert.equal(badgesFor(h, daysAgo(2), daysAgo(0.5), NOW).profile, undefined);
 });
+
+test('records récents : nouvelle charge, vitesse à charge égale, série parfaite', async () => {
+  const { recentRecords, monthGrid } = await import('../components/progress/records');
+  const h = [
+    session('a', 10, 'Squat', [[80, 0.6], [90, 0.5], [100, 0.42]]),
+    session('b', 3, 'Squat', [[80, 0.66], [90, 0.52], [105, 0.4]]),
+  ];
+  const rec = recentRecords(h);
+  assert.ok(rec.some((r) => r.kind === 'RECORD' && r.detail.startsWith('105 kg')), JSON.stringify(rec));
+  assert.ok(rec.some((r) => r.kind === 'VITESSE' && r.detail.startsWith('80 kg')));
+  assert.ok(rec.some((r) => r.kind === 'PROPRE'));
+  const grid = monthGrid(h, NOW.getFullYear(), NOW.getMonth());
+  assert.equal(grid.cells.filter(Boolean).length, new Date(NOW.getFullYear(), NOW.getMonth() + 1, 0).getDate());
+  assert.equal(grid.sessions, 2);
+});
+
+test('série en cours : jours consécutifs jusqu’à aujourd’hui ou hier', async () => {
+  const { currentDayStreak } = await import('../components/WorkoutMetrics');
+  const day = (d: number) => ({ date: new Date(NOW.getTime() - d * 86_400_000).toISOString(), exercises: [] }) as unknown as WorkoutHistory;
+  assert.equal(currentDayStreak([day(0), day(1), day(2), day(4)], NOW), 3);
+  assert.equal(currentDayStreak([day(1), day(2)], NOW), 2);
+  assert.equal(currentDayStreak([day(3)], NOW), 0);
+});

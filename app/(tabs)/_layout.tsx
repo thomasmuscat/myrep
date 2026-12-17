@@ -26,7 +26,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="workouts"
         options={{
-          title: 'Exercices',
+          title: 'Séances',
           tabBarIcon: ({ color, focused }) => <Dumbbell size={22} color={color} strokeWidth={focused ? 2.5 : 2} />,
         }}
       />
@@ -34,7 +34,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="stats"
         options={{
-          title: 'Stats',
+          title: 'Progrès',
           tabBarIcon: ({ color, focused }) => <History size={22} color={color} strokeWidth={focused ? 2.5 : 2} />,
         }}
       />

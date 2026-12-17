@@ -160,7 +160,7 @@ export default function DeviceAndSessionCard() {
 }
 
 const styles = StyleSheet.create({
-  stack: { marginHorizontal: 20, marginBottom: 20, gap: 14 },
+  stack: { gap: 14 },
   card: { backgroundColor: colors.surface, borderRadius: 20, padding: 16, gap: 10 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   flex: { flex: 1, minWidth: 0 },

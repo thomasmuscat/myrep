@@ -1,19 +1,27 @@
 import { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Switch, Alert, Modal, FlatList } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { User, Settings, Bell, Shield, CircleHelp as HelpCircle, LogOut, ChevronRight, Moon, Mail, Lock, Award, Trophy, X, Sparkles, Check } from 'lucide-react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, Modal } from 'react-native';
+import { User, Settings, Bell, Shield, CircleHelp as HelpCircle, LogOut, ChevronRight, Moon, Mail, Lock, X, Sparkles, Check, Pencil } from 'lucide-react-native';
+import { colors, fonts } from '@/constants/theme';
+import { Card, HeroCard, IconButton, Screen, Tile, ui } from '@/components/ui/kit';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { router, useFocusEffect } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { getCurrentUser, signOut } from '../../components/SupabaseAuthService';
 import { getProfile } from '../../components/SupabaseProfileService';
 import { getUserTrophies, Trophy as TrophyType } from '../../components/TrophySystem';
-import { TrophyCategory, TrophyTier } from '../../components/TrophyIcons';
 import TrophyBadge from '../../components/TrophyBadge';
 import DeviceAndSessionCard from '../../components/profile/DeviceAndSessionCard';
 import { aiSubscriptionService, AISubscriptionPlan, UserAISubscription } from '../../components/AISubscriptionService';
 import { getWorkoutHistory } from '../../components/WorkoutStorage';
 import { summarizeHistory } from '../../components/WorkoutMetrics';
+
+/** Couleurs des niveaux de trophée (mêmes que l'écran Trophées). */
+const TIER_COLORS: Record<string, { bg: string; edge: string }> = {
+  Bronze: { bg: '#F6E6D8', edge: '#B87333' },
+  Silver: { bg: '#EEF0F2', edge: '#9AA0A6' },
+  Gold: { bg: '#FFF6D6', edge: '#D4AF37' },
+  Platinum: { bg: '#E6F2F5', edge: '#6FA8B8' },
+};
 
 // Interface pour les données du profil utilisateur
 interface UserProfile {
@@ -32,9 +40,6 @@ export default function ProfileScreen() {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [trophies, setTrophies] = useState<TrophyType[]>([]);
   const [unlockedTrophies, setUnlockedTrophies] = useState<TrophyType[]>([]);
-  const [selectedCategory, setSelectedCategory] = useState<TrophyCategory | null>(null);
-  const [showTrophyModal, setShowTrophyModal] = useState(false);
-  const [selectedTrophy, setSelectedTrophy] = useState<TrophyType | null>(null);
   const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
   const [availablePlans, setAvailablePlans] = useState<AISubscriptionPlan[]>([]);
   const [currentSubscription, setCurrentSubscription] = useState<UserAISubscription | null>(null);
@@ -225,38 +230,6 @@ export default function ProfileScreen() {
     );
   };
   
-  // Afficher les détails d'un trophée
-  const showTrophyDetails = (trophy: TrophyType) => {
-    setSelectedTrophy(trophy);
-    setShowTrophyModal(true);
-  };
-  
-  // Obtenir la couleur du niveau de trophée
-  const getTrophyTierColor = (tier: TrophyTier): string => {
-    switch (tier) {
-      case TrophyTier.BRONZE: return '#CD7F32';
-      case TrophyTier.SILVER: return '#C0C0C0';
-      case TrophyTier.GOLD: return '#FFD700';
-      case TrophyTier.PLATINUM: return '#E5E4E2';
-      default: return '#CD7F32';
-    }
-  };
-  
-  // Filtrer les trophées par catégorie
-  const getFilteredTrophies = (): TrophyType[] => {
-    if (!selectedCategory) {
-      return trophies;
-    }
-    return trophies.filter(trophy => trophy.category === selectedCategory);
-  };
-  
-  // Obtenir toutes les catégories de trophées
-  const getTrophyCategories = (): TrophyCategory[] => {
-    const categories = new Set<TrophyCategory>();
-    trophies.forEach(trophy => categories.add(trophy.category));
-    return Array.from(categories);
-  };
-  
   interface MenuItem {
     title: string;
     icon: string;
@@ -336,247 +309,133 @@ export default function ProfileScreen() {
     }
   };
 
+  const recentUnlocked = [...unlockedTrophies]
+    .sort((a, b) => (b.unlockedAt ?? '').localeCompare(a.unlockedAt ?? ''))
+    .slice(0, 4);
+  const plan = currentSubscription?.plan;
+  const subtitle = [
+    userProfile?.level ? getLevelLabel(userProfile.level) : null,
+    userProfile?.goal ? `objectif ${getGoalLabel(userProfile.goal).toLowerCase()}` : null,
+  ].filter(Boolean).join(' · ');
+
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Profil</Text>
-        <TouchableOpacity style={styles.settingsButton} onPress={handleEditProfile}>
-          <Settings size={24} color="#333" />
-        </TouchableOpacity>
-      </View>
-      
-      <ScrollView 
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.scrollContent}
-      >
-        <Animated.View entering={FadeInDown.delay(100).springify()}>
-          <View style={styles.profileCard}>
-            {/* Initiales à la place d'une photo de banque d'images présentée comme celle de l'utilisateur. */}
-            <View style={[styles.avatar, { backgroundColor: '#648564', alignItems: 'center', justifyContent: 'center' }]}>
-              <Text style={{ color: '#fff', fontSize: 36, fontFamily: 'Ibrand' }}>{defaultUserInfo.initials}</Text>
-            </View>
-            <Text style={styles.userName}>{defaultUserInfo.name}</Text>
-            <Text style={styles.userEmail}>{defaultUserInfo.email}</Text>
-            <Text style={styles.joinDate}>{defaultUserInfo.joinDate}</Text>
-            
-            <TouchableOpacity style={styles.editProfileButton} onPress={handleEditProfile}>
-              <Text style={styles.editProfileText}>Modifier le profil</Text>
-            </TouchableOpacity>
+    <>
+      <Screen>
+        <View style={styles.head}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{defaultUserInfo.initials}</Text>
           </View>
-        </Animated.View>
-        
-        {userProfile && (
-          <Animated.View entering={FadeInDown.delay(150).springify()}>
-            <View style={styles.profileInfoCard}>
-              <Text style={styles.profileInfoTitle}>Informations personnelles</Text>
-              
-              <View style={styles.profileInfoItem}>
-                <Text style={styles.profileInfoLabel}>Âge</Text>
-                <Text style={styles.profileInfoValue}>{userProfile.age} ans</Text>
-              </View>
-              
-              <View style={styles.profileInfoItem}>
-                <Text style={styles.profileInfoLabel}>Poids</Text>
-                <Text style={styles.profileInfoValue}>{userProfile.weight} kg</Text>
-              </View>
-              
-              <View style={styles.profileInfoItem}>
-                <Text style={styles.profileInfoLabel}>Taille</Text>
-                <Text style={styles.profileInfoValue}>{userProfile.height} cm</Text>
-              </View>
-              
-              <View style={styles.profileInfoItem}>
-                <Text style={styles.profileInfoLabel}>Niveau</Text>
-                <Text style={styles.profileInfoValue}>{getLevelLabel(userProfile.level ?? '')}</Text>
-              </View>
-              
-              <View style={styles.profileInfoItem}>
-                <Text style={styles.profileInfoLabel}>Objectif</Text>
-                <Text style={styles.profileInfoValue}>{getGoalLabel(userProfile.goal ?? '')}</Text>
-              </View>
-            </View>
-          </Animated.View>
-        )}
-        
-        <Animated.View entering={FadeInDown.delay(200).springify()}>
-          <View style={styles.statsContainer}>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>{unlockedTrophies.length}</Text>
-              <Text style={styles.statLabel}>Trophées</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>{activity.reps.toLocaleString('fr-FR')}</Text>
-              <Text style={styles.statLabel}>Répétitions</Text>
-            </View>
-            <View style={styles.statDivider} />
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>{activity.workouts}</Text>
-              <Text style={styles.statLabel}>Séances</Text>
-            </View>
+          <View style={styles.flex}>
+            <Text style={styles.name} numberOfLines={1} accessibilityRole="header">{defaultUserInfo.name}</Text>
+            <Text style={ui.muted} numberOfLines={1}>{subtitle || defaultUserInfo.email}</Text>
+            {defaultUserInfo.joinDate ? <Text style={ui.muted}>{defaultUserInfo.joinDate}</Text> : null}
           </View>
-        </Animated.View>
-        
-        {/* Section des trophées */}
-        <Animated.View entering={FadeInDown.delay(250).springify()}>
-          <View style={styles.trophiesSection}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Mes Trophées</Text>
-              <Text style={styles.trophyCount}>{unlockedTrophies.length}/{trophies.length}</Text>
-            </View>
-            
-            {/* Filtres par catégorie */}
-            <ScrollView 
-              horizontal 
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.categoryFiltersContainer}
-            >
-              <TouchableOpacity 
-                style={[
-                  styles.categoryFilter,
-                  !selectedCategory && styles.categoryFilterSelected
-                ]}
-                onPress={() => setSelectedCategory(null)}
-              >
-                <Text style={[
-                  styles.categoryFilterText,
-                  !selectedCategory && styles.categoryFilterTextSelected
-                ]}>Tous</Text>
-              </TouchableOpacity>
-              
-              {getTrophyCategories().map((category, index) => (
-                <TouchableOpacity 
-                  key={index}
-                  style={[
-                    styles.categoryFilter,
-                    selectedCategory === category && styles.categoryFilterSelected
-                  ]}
-                  onPress={() => setSelectedCategory(category)}
-                >
-                  <Text style={[
-                    styles.categoryFilterText,
-                    selectedCategory === category && styles.categoryFilterTextSelected
-                  ]}>{category}</Text>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-            
-            {/* Trophées débloqués */}
-            <View style={styles.trophiesContainer}>
-              {getFilteredTrophies().length > 0 ? (
-                <FlatList
-                  data={getFilteredTrophies()}
-                  numColumns={3}
-                  scrollEnabled={false}
-                  keyExtractor={(item) => item.id}
-                  renderItem={({ item }) => (
-                    <TouchableOpacity 
-                      style={styles.trophyItem}
-                      onPress={() => showTrophyDetails(item)}
-                    >
-                      <View style={[
-                        styles.trophyIconContainer,
-                        item.isUnlocked ? {
-                          backgroundColor: `${getTrophyTierColor(item.tier)}20`,
-                          borderColor: getTrophyTierColor(item.tier)
-                        } : styles.trophyIconContainerLocked
-                      ]}>
-                        {item.isUnlocked ? (
-                          <TrophyBadge category={item.category} tier={item.tier} size={26} />
-                        ) : (
-                          <Trophy size={24} color="#8E8E93" />
-                        )}
-                      </View>
-                      <Text style={[
-                        styles.trophyName,
-                        !item.isUnlocked && styles.trophyNameLocked
-                      ]} numberOfLines={1}>
-                        {item.isUnlocked ? item.name : '???'}
-                      </Text>
-                      
-                      {!item.isUnlocked && item.progress > 0 && (
-                        <View style={styles.trophyProgressContainer}>
-                          <View 
-                            style={[
-                              styles.trophyProgressBar,
-                              { width: `${Math.min(100, (item.progress / item.condition.target) * 100)}%` }
-                            ]} 
-                          />
-                          <Text style={styles.trophyProgressText}>
-                            {item.progress}/{item.condition.target}
-                          </Text>
-                        </View>
-                      )}
-                    </TouchableOpacity>
-                  )}
-                />
+          <IconButton label="Modifier le profil" onPress={handleEditProfile}>
+            <Pencil size={18} color={colors.text} />
+          </IconButton>
+        </View>
+
+        <Animated.View entering={FadeInDown.delay(60).springify()}>
+          <TouchableOpacity activeOpacity={0.85} onPress={() => setShowSubscriptionModal(true)} accessibilityRole="button">
+            <HeroCard style={styles.plan}>
+              <View style={styles.flex}>
+                <Text style={ui.kicker}>FORMULE</Text>
+                <Text style={styles.planTitle}>{plan?.display_name ?? 'Gratuit'}</Text>
+                <Text style={ui.heroText} numberOfLines={2}>
+                  {plan?.has_series_feedback
+                    ? 'Conseil après chaque série · récap · programmes'
+                    : plan?.has_session_recap
+                      ? 'Récap de séance · programmes'
+                      : 'Comptage et analyse du boîtier'}
+                </Text>
+              </View>
+              {(plan?.max_ai_calls_per_month ?? 0) > 0 ? (
+                <View style={{ alignItems: 'flex-end' }}>
+                  <Text style={styles.planValue}>{remainingCalls}</Text>
+                  <Text style={ui.heroText}>analyses restantes</Text>
+                </View>
               ) : (
-                <View style={styles.emptyTrophiesContainer}>
-                  <Trophy size={48} color="#8E8E93" />
-                  <Text style={styles.emptyTrophiesText}>
-                    Aucun trophée trouvé dans cette catégorie
-                  </Text>
-                </View>
+                <ChevronRight size={20} color="#fff" />
               )}
+            </HeroCard>
+          </TouchableOpacity>
+        </Animated.View>
+
+        <Animated.View entering={FadeInDown.delay(100).springify()} style={ui.tiles}>
+          <Tile value={unlockedTrophies.length} label={unlockedTrophies.length > 1 ? 'trophées' : 'trophée'} />
+          <Tile value={activity.reps.toLocaleString('fr-FR')} label="répétitions" />
+          <Tile value={activity.workouts} label={activity.workouts > 1 ? 'séances' : 'séance'} />
+        </Animated.View>
+
+        <Animated.View entering={FadeInDown.delay(140).springify()}>
+          <Card onPress={() => router.push('/trophies')}>
+            <View style={ui.rowBetween}>
+              <Text style={ui.cardTitle}>Mes trophées</Text>
+              <Text style={ui.link}>{unlockedTrophies.length}/{trophies.length} · Voir tout</Text>
             </View>
-          </View>
-        </Animated.View>
-        
-        <Animated.View entering={FadeInDown.delay(300).springify()}>
-          <View style={styles.menuContainer}>
-            {menuItems.map((item, index) => (
-              <TouchableOpacity
-                key={index}
-                style={[
-                  styles.menuItem,
-                  index === menuItems.length - 1 && styles.lastMenuItem
-                ]}
-                onPress={() => {
-                  console.log('👆 Clic sur:', item.title);
-                  if (item.action) {
-                    console.log('👆 Action trouvée, exécution...');
-                    item.action();
-                  } else {
-                    console.log('👆 Pas d\'action définie');
-                  }
-                }}
-                disabled={!item.action && item.toggle}
-              >
-                <View style={[styles.menuIconContainer, { backgroundColor: `${item.color}15` }]}>
-                  {renderIcon(item.icon, item.color)}
-                </View>
-                <Text style={styles.menuTitle}>{item.title}</Text>
-                {item.badge && (
-                  <View style={styles.badge}>
-                    <Text style={styles.badgeText}>{item.badge}</Text>
+            {recentUnlocked.length ? (
+              <View style={styles.badges}>
+                {recentUnlocked.map((t) => (
+                  <View key={t.id} style={styles.badgeItem}>
+                    <View style={[styles.medal, { backgroundColor: TIER_COLORS[t.tier].bg, borderColor: TIER_COLORS[t.tier].edge }]}>
+                      <TrophyBadge category={t.category} tier={t.tier} size={22} />
+                    </View>
+                    <Text style={styles.badgeName} numberOfLines={2}>{t.name}</Text>
                   </View>
-                )}
-                {item.toggle ? (
-                  <Switch
-                    value={item.value}
-                    onValueChange={item.onToggle}
-                    trackColor={{ false: '#D1D1D6', true: item.color }}
-                    thumbColor="#fff"
-                  />
-                ) : (
-                  !item.badge && <ChevronRight size={20} color="#8E8E93" />
-                )}
-              </TouchableOpacity>
-            ))}
-          </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={ui.muted}>Fais ta première séance pour débloquer « Premier pas ».</Text>
+            )}
+          </Card>
         </Animated.View>
-        
-        <Animated.View entering={FadeInDown.delay(400).springify()}>
+
+        {userProfile ? (
+          <Animated.View entering={FadeInDown.delay(170).springify()}>
+            <Card>
+              <Text style={ui.cardTitle}>Informations personnelles</Text>
+              <View style={styles.infoGrid}>
+                {[
+                  ['Âge', userProfile.age ? `${userProfile.age} ans` : '–'],
+                  ['Poids', userProfile.weight ? `${userProfile.weight} kg` : '–'],
+                  ['Taille', userProfile.height ? `${userProfile.height} cm` : '–'],
+                  ['Niveau', getLevelLabel(userProfile.level ?? '') || '–'],
+                  ['Objectif', getGoalLabel(userProfile.goal ?? '') || '–'],
+                ].map(([label, value]) => (
+                  <View key={label} style={styles.infoItem}>
+                    <Text style={ui.muted}>{label}</Text>
+                    <Text style={styles.infoValue} numberOfLines={1}>{value}</Text>
+                  </View>
+                ))}
+              </View>
+            </Card>
+          </Animated.View>
+        ) : null}
+
+        <Animated.View entering={FadeInDown.delay(200).springify()}>
           <DeviceAndSessionCard />
         </Animated.View>
 
-        <View style={styles.versionContainer}>
-          <Text style={styles.versionText}>MyRep App v1.0.0</Text>
-        </View>
-        
-        <View style={styles.bottomPadding} />
-      </ScrollView>
-      
+        <Animated.View entering={FadeInDown.delay(230).springify()}>
+          <Card style={{ paddingVertical: 6 }}>
+            {menuItems.map((item, index) => (
+              <TouchableOpacity
+                key={item.title}
+                style={[styles.menuRow, index < menuItems.length - 1 && styles.menuDivider]}
+                onPress={() => item.action?.()}
+                accessibilityRole="button"
+              >
+                <View style={[styles.menuIcon, { backgroundColor: `${item.color}18` }]}>{renderIcon(item.icon, item.color)}</View>
+                <Text style={styles.menuTitle}>{item.title}</Text>
+                {item.badge ? <Text style={styles.menuBadge}>{item.badge}</Text> : <ChevronRight size={18} color={colors.textMuted} />}
+              </TouchableOpacity>
+            ))}
+          </Card>
+        </Animated.View>
+
+        <Text style={styles.version}>MyRep · v1.0.0</Text>
+      </Screen>
+
       {/* Modal d'abonnement IA */}
       <Modal
         visible={showSubscriptionModal}
@@ -659,543 +518,61 @@ export default function ProfileScreen() {
         </View>
       </Modal>
 
-      {/* Modal de détails du trophée */}
-      <Modal
-        visible={showTrophyModal}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setShowTrophyModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.trophyModalContainer}>
-            {selectedTrophy && (
-              <>
-                <View style={styles.trophyModalHeader}>
-                  <Text style={styles.trophyModalTitle}>{selectedTrophy.name}</Text>
-                  <TouchableOpacity 
-                    style={styles.trophyModalCloseButton}
-                    onPress={() => setShowTrophyModal(false)}
-                  >
-                    <X size={24} color="#333" />
-                  </TouchableOpacity>
-                </View>
-                
-                <View style={[
-                  styles.trophyModalIconContainer,
-                  {
-                    backgroundColor: `${getTrophyTierColor(selectedTrophy.tier)}20`,
-                    borderColor: getTrophyTierColor(selectedTrophy.tier)
-                  }
-                ]}>
-                  <TrophyBadge category={selectedTrophy.category} tier={selectedTrophy.tier} size={44} />
-                </View>
-                
-                <Text style={styles.trophyModalCategory}>{selectedTrophy.category}</Text>
-                <Text style={styles.trophyModalTier}>{selectedTrophy.tier}</Text>
-                
-                <Text style={styles.trophyModalDescription}>{selectedTrophy.description}</Text>
-                
-                {selectedTrophy.isUnlocked ? (
-                  <View style={styles.trophyModalUnlockedContainer}>
-                    <Award size={20} color="#34C759" />
-                    <Text style={styles.trophyModalUnlockedText}>
-                      Débloqué le {new Date(selectedTrophy.unlockedAt!).toLocaleDateString()}
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={styles.trophyModalProgressContainer}>
-                    <Text style={styles.trophyModalProgressText}>
-                      Progression: {selectedTrophy.progress}/{selectedTrophy.condition.target}
-                    </Text>
-                    <View style={styles.trophyModalProgressBarContainer}>
-                      <View 
-                        style={[
-                          styles.trophyModalProgressBar,
-                          { width: `${Math.min(100, (selectedTrophy.progress / selectedTrophy.condition.target) * 100)}%` }
-                        ]} 
-                      />
-                    </View>
-                  </View>
-                )}
-              </>
-            )}
-          </View>
-        </View>
-      </Modal>
-    </SafeAreaView>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  scrollContent: {
-    paddingBottom: 100,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 15,
-  },
-  title: {
-    fontSize: 28,
-    fontFamily: 'Ibrand',
-    color: '#333',
-  },
-  settingsButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  profileCard: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    marginHorizontal: 20,
-    marginBottom: 20,
-    padding: 20,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-   },
-  avatar: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
-    marginBottom: 15,
-  },
-  userName: {
-    fontSize: 20,
-    fontFamily: 'Ibrand',
-    color: '#333',
-    marginBottom: 5,
-  },
-  userEmail: {
-    fontSize: 14,
-    color: '#666',
-    marginBottom: 5,
-  },
-  joinDate: {
-    fontSize: 12,
-    color: '#8E8E93',
-    marginBottom: 15,
-  },
-  editProfileButton: {
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-  },
-  editProfileText: {
-    fontSize: 14,
-    color: '#333',
-  },
-  profileInfoCard: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    marginHorizontal: 20,
-    marginBottom: 20,
-    padding: 15,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  profileInfoTitle: {
-    fontSize: 16,
-    fontFamily: 'Ibrand',
-    color: '#333',
-    marginBottom: 15,
-  },
-  profileInfoItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-  },
-  profileInfoLabel: {
-    fontSize: 14,
-    color: '#666',
-  },
-  profileInfoValue: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#333',
-  },
-  statsContainer: {
-    flexDirection: 'row',
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    marginHorizontal: 20,
-    marginBottom: 20,
-    padding: 15,
-    justifyContent: 'space-around',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  statCard: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  statDivider: {
-    width: 1,
-    height: '80%',
-    backgroundColor: '#f0f0f0',
-  },
-  statValue: {
-    fontSize: 18,
-    fontFamily: 'Ibrand',
-    color: '#333',
-    marginBottom: 5,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#666',
-  },
-  // Styles pour la section des trophées
-  trophiesSection: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    marginHorizontal: 20,
-    marginBottom: 20,
-    padding: 15,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 15,
-  },
-  sectionTitle: {
-    fontSize: 16,
-    fontFamily: 'Ibrand',
-    color: '#333',
-  },
-  trophyCount: {
-    fontSize: 14,
-    color: '#648564',
-  },
-  categoryFiltersContainer: {
-    paddingBottom: 15,
-  },
-  categoryFilter: {
-    paddingHorizontal: 15,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-    marginRight: 10,
-  },
-  categoryFilterSelected: {
-    backgroundColor: '#648564',
-  },
-  categoryFilterText: {
-    fontSize: 14,
-    color: '#333',
-  },
-  categoryFilterTextSelected: {
-    color: '#fff',
-  },
-  trophiesContainer: {
-    marginTop: 10,
-  },
-  trophyItem: {
-    flex: 1,
-    alignItems: 'center',
-    marginBottom: 20,
-    paddingHorizontal: 5,
-  },
-  trophyIconContainer: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 8,
-    borderWidth: 2,
-  },
-  trophyIconContainerLocked: {
-    backgroundColor: '#f0f0f0',
-    borderColor: '#8E8E93',
-  },
-  trophyIcon: {
-    width: 40,
-    height: 40,
-  },
-  trophyName: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: '#333',
-    textAlign: 'center',
-    marginBottom: 5,
-  },
-  trophyNameLocked: {
-    color: '#8E8E93',
-  },
-  trophyProgressContainer: {
-    width: '100%',
-    height: 4,
-    backgroundColor: '#f0f0f0',
-    borderRadius: 2,
-    overflow: 'hidden',
-    marginTop: 5,
-  },
-  trophyProgressBar: {
-    height: '100%',
-    backgroundColor: '#648564',
-  },
-  trophyProgressText: {
-    fontSize: 10,
-    color: '#8E8E93',
-    marginTop: 5,
-    textAlign: 'center',
-  },
-  emptyTrophiesContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 30,
-  },
-  emptyTrophiesText: {
-    fontSize: 14,
-    color: '#8E8E93',
-    marginTop: 10,
-    textAlign: 'center',
-  },
-  // Styles pour le modal de détails du trophée
+
+  flex: { flex: 1, minWidth: 0 },
+
+  head: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+
+  avatar: { width: 60, height: 60, borderRadius: 30, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+
+  avatarText: { fontFamily: fonts.title, fontSize: 24, color: '#fff' },
+
+  name: { fontFamily: fonts.title, fontSize: 26, color: colors.text },
+
+  plan: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+
+  planTitle: { fontFamily: fonts.title, fontSize: 24, color: '#fff', marginVertical: 2 },
+
+  planValue: { fontFamily: fonts.bold, fontSize: 20, color: '#fff' },
+
+  badges: { flexDirection: 'row' },
+
+  badgeItem: { width: '25%', alignItems: 'center', gap: 6 },
+
+  medal: { width: 50, height: 50, borderRadius: 25, backgroundColor: '#FFF6D6', borderWidth: 3, borderColor: '#D4AF37', alignItems: 'center', justifyContent: 'center' },
+
+  badgeName: { fontFamily: fonts.semibold, fontSize: 10, lineHeight: 14, color: colors.text, textAlign: 'center' },
+
+  infoGrid: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 10 },
+
+  infoItem: { width: '33.33%' },
+
+  infoValue: { fontFamily: fonts.bold, fontSize: 14, color: colors.text, marginTop: 2 },
+
+  menuRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52 },
+
+  menuDivider: { borderBottomWidth: 1, borderBottomColor: colors.border },
+
+  menuIcon: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+
+  menuTitle: { flex: 1, fontFamily: fonts.semibold, fontSize: 15, color: colors.text },
+
+  menuBadge: { fontFamily: fonts.bold, fontSize: 12, color: colors.primaryDark, backgroundColor: colors.primaryTint, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, overflow: 'hidden' },
+
+  version: { fontFamily: fonts.regular, fontSize: 12, color: colors.textMuted, textAlign: 'center' },
+
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  trophyModalContainer: {
-    width: '80%',
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 20,
-    alignItems: 'center',
-  },
-  trophyModalHeader: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  trophyModalTitle: {
-    fontSize: 18,
-    fontFamily: 'Ibrand',
-    color: '#333',
-    flex: 1,
-  },
-  trophyModalCloseButton: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: '#f0f0f0',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  trophyModalIconContainer: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 15,
-    borderWidth: 2,
-  },
-  trophyModalIcon: {
-    width: 50,
-    height: 50,
-  },
-  trophyModalCategory: {
-    fontSize: 14,
-    color: '#648564',
-    marginBottom: 5,
-  },
-  trophyModalTier: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 15,
-  },
-  trophyModalDescription: {
-    fontSize: 14,
-    color: '#666',
-    textAlign: 'center',
-    marginBottom: 20,
-  },
-  trophyModalUnlockedContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(52, 199, 89, 0.1)',
-    paddingHorizontal: 15,
-    paddingVertical: 10,
-    borderRadius: 8,
-  },
-  trophyModalUnlockedText: {
-    fontSize: 14,
-    color: '#34C759',
-    marginLeft: 10,
-  },
-  trophyModalProgressContainer: {
-    width: '100%',
-    alignItems: 'center',
-  },
-  trophyModalProgressText: {
-    fontSize: 14,
-    color: '#666',
-    marginBottom: 10,
-  },
-  trophyModalProgressBarContainer: {
-    width: '100%',
-    height: 8,
-    backgroundColor: '#f0f0f0',
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  trophyModalProgressBar: {
-    height: '100%',
-    backgroundColor: '#648564',
-  },
-  menuContainer: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    marginHorizontal: 20,
-    marginBottom: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  menuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 15,
-    paddingHorizontal: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-  },
-  lastMenuItem: {
-    borderBottomWidth: 0,
-  },
-  menuIconContainer: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 15,
-  },
-  menuTitle: {
-    fontFamily: 'Inter-Medium',
-    flex: 1,
-    fontSize: 16,
-    color: '#333',
-  },
-  deviceContainer: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    marginHorizontal: 20,
-    marginBottom: 20,
-    padding: 15,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  deviceTitle: {
-    fontSize: 16,
-    fontFamily: 'Ibrand',
-    color: '#333',
-    marginBottom: 15,
-  },
-  deviceCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#f9f9f9',
-    borderRadius: 8,
-    padding: 15,
-    marginBottom: 15,
-  },
-  deviceInfo: {
-    flex: 1,
-  },
-  deviceName: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#333',
-    marginBottom: 4,
-  },
-  deviceStatus: {
-    fontSize: 12,
-    color: '#34C759',
-  },
-  deviceButton: {
-    paddingHorizontal: 15,
-    paddingVertical: 8,
-    borderRadius: 15,
-    backgroundColor: '#648564',
-  },
-  deviceButtonText: {
-    fontSize: 12,
-    color: '#fff',
-  },
-  addDeviceButton: {
-    alignItems:  'center',
-    paddingVertical: 12,
-  },
-  addDeviceText: {
-    fontSize: 14,
-    color: '#648564',
-  },
-  versionContainer: {
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  versionText: {
-    fontSize: 12,
-    color: '#8E8E93',
-  },
-  bottomPadding: {
-    height: 80,
-  },
-  badge: {
-    backgroundColor: '#FF9500',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 12,
-    marginLeft: 'auto',
-    marginRight: 8,
-  },
-  badgeText: {
-    fontSize: 12,
-    color: '#fff',
-    fontWeight: '600',
-  },
+
   subscriptionModalContainer: {
     width: '90%',
     maxHeight: '80%',
@@ -1203,17 +580,20 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     padding: 20,
   },
+
   subscriptionModalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 20,
   },
+
   subscriptionModalTitle: {
     fontSize: 22,
     fontFamily: 'Ibrand',
     color: '#333',
   },
+
   subscriptionModalCloseButton: {
     width: 32,
     height: 32,
@@ -1222,6 +602,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+
   currentPlanBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1231,14 +612,17 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     gap: 8,
   },
+
   currentPlanText: {
     fontSize: 13,
     color: '#333',
     flex: 1,
   },
+
   plansContainer: {
     maxHeight: 500,
   },
+
   planCard: {
     backgroundColor: '#f9f9f9',
     borderRadius: 12,
@@ -1247,21 +631,25 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: 'transparent',
   },
+
   planCardActive: {
     borderColor: '#648564',
     backgroundColor: '#F0F4F0',
   },
+
   planHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 8,
   },
+
   planName: {
     fontSize: 18,
     fontFamily: 'Ibrand',
     color: '#333',
   },
+
   currentBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1271,42 +659,50 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     gap: 4,
   },
+
   currentBadgeText: {
     fontSize: 12,
     color: '#fff',
     fontWeight: '600',
   },
+
   planPrice: {
     fontSize: 24,
     fontFamily: 'Ibrand',
     color: '#648564',
     marginBottom: 8,
   },
+
   planDescription: {
     fontSize: 13,
     color: '#666',
     marginBottom: 12,
   },
+
   planFeaturesContainer: {
     marginBottom: 12,
   },
+
   planFeatureItem: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 6,
     gap: 8,
   },
+
   planFeatureText: {
     fontSize: 13,
     color: '#333',
     flex: 1,
   },
+
   planLimits: {
     borderTopWidth: 1,
     borderTopColor: '#E0E0E0',
     paddingTop: 12,
     marginTop: 8,
   },
+
   planLimitText: {
     fontSize: 12,
     color: '#666',

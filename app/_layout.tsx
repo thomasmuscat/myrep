@@ -54,6 +54,7 @@ export default function RootLayout() {
         <Stack.Screen name="workout" />
         <Stack.Screen name="profile" />
         <Stack.Screen name="rankings" />
+        <Stack.Screen name="trophies" />
         <Stack.Screen name="+not-found" options={{ presentation: 'modal' }} />
       </Stack>
       <StatusBar style="auto" />

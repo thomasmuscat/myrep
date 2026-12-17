@@ -200,7 +200,7 @@ function ProfileChart({
 }
 
 const styles = StyleSheet.create({
-  card: { backgroundColor: colors.surface, borderRadius: 20, padding: 16, gap: 10, marginBottom: 16 },
+  card: { backgroundColor: colors.surface, borderRadius: 20, padding: 16, gap: 10 },
   flex: { flex: 1, minWidth: 0 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 },
   title: { fontFamily: fonts.bold, fontSize: 16, color: colors.text },

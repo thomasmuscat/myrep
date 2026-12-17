@@ -105,6 +105,10 @@ export interface ProgramProgress {
   done: number;
   /** Prochaine séance à faire, ou null si le programme est terminé. */
   next: WorkoutWithExercises | null;
+  /** Toutes les séances, dans l'ordre (semaine, jour), avec leur état. */
+  sessions: { workout: WorkoutWithExercises; done: boolean }[];
+  /** Nombre de semaines du programme. */
+  weeks: number;
 }
 
 /** Avancement de chaque programme : une séance est faite si l'historique la référence. */
@@ -129,6 +133,8 @@ export function programProgress(
       total: ordered.length,
       done: ordered.filter((w) => doneIds.has(w.id)).length,
       next: ordered.find((w) => !doneIds.has(w.id)) ?? null,
+      sessions: ordered.map((w) => ({ workout: w, done: doneIds.has(w.id) })),
+      weeks: Math.max(1, ...ordered.map((w) => w.programWeek ?? 1)),
     };
   });
 }

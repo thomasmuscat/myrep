@@ -98,3 +98,26 @@ export const currentWeekByDay = (history: WorkoutHistory[], now = new Date()): n
   });
   return counts;
 };
+
+/** Série en cours : jours consécutifs avec une séance, jusqu'à aujourd'hui ou hier. */
+export const currentDayStreak = (history: WorkoutHistory[], now = new Date()): number => {
+  const days = new Set(history.map((h) => dayKey(new Date(h.date))));
+  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (!days.has(dayKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+  let streak = 0;
+  while (days.has(dayKey(cursor))) {
+    streak++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+};
+
+/** Volume (kg) soulevé depuis lundi. */
+export const currentWeekVolume = (history: WorkoutHistory[], now = new Date()): number => {
+  const start = new Date(now);
+  start.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  start.setHours(0, 0, 0, 0);
+  return history
+    .filter((h) => new Date(h.date) >= start)
+    .reduce((sum, h) => sum + h.exercises.reduce((s, ex) => s + exerciseVolume(ex), 0), 0);
+};
