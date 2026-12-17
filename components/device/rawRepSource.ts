@@ -2,7 +2,8 @@
  * Relie le flux brut de l'accéléromètre (paquets Bluetooth ou simulateur) à l'algorithme de
  * détection : un détecteur par série, amplitude de référence mémorisée par exercice.
  */
-import { RepDetector, type AccelSample, type MovementVerdict } from './repDetector';
+import type { AccelSample, MovementVerdict } from './repDetector';
+import { CycleRepDetector } from './cycleDetector';
 import type { AccelPacket, RepEvent } from './protocol';
 import type { SetConfig } from './types';
 
@@ -46,7 +47,7 @@ export interface RawRepSourceOptions {
 }
 
 export class RawRepSource {
-  private detector: RepDetector | null = null;
+  private detector: CycleRepDetector | null = null;
   private exerciseName: string | null = null;
   private lastSequence: number | null = null;
   /** Paquets perdus pendant la série en cours (liaison Bluetooth faible). */
@@ -81,7 +82,7 @@ export class RawRepSource {
     const name = config.exerciseName;
     this.exerciseName = name;
     this.lostPackets = 0;
-    this.detector = new RepDetector({
+    this.detector = new CycleRepDetector({
       concentricDirection: concentricDirectionFor(name),
       referenceRomM: this.options.store.get(name),
       onRep: (event) => this.options.onRep(event),

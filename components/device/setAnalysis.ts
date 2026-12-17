@@ -13,6 +13,8 @@ const G = 9.81;
 export interface SetSensorSummary {
   source: TransportKind;
   reps: number;
+  /** Gestes de mise en place comptés en direct puis retirés en fin de série. */
+  setupMovements?: number;
   /** Vitesse moyenne concentrique de la série (m/s). */
   meanVelocity: number;
   /** Meilleure vitesse moyenne d'une rep (m/s). */
@@ -46,20 +48,35 @@ export interface LiveMetrics {
   fatigue: number;
 }
 
+/** Avant la première rep complète, un mouvement incomplet (sous ce % de la référence) est un geste
+ *  de mise en place — sortir la barre, s'installer — et non une rep. */
+export const SETUP_PERCENT = 80;
+
 /**
  * Fin de série : on reclasse toutes les reps avec la référence de la série entière (2 reps de même
  * hauteur au minimum). Pendant la série, les premières reps ont été jugées avec moins d'information.
+ * Les gestes de mise en place comptés avant la première rep complète sont retirés.
  */
-export function finalizeSetEvents(events: RepEvent[]): RepEvent[] {
+export function finalizeSetEventsDetailed(events: RepEvent[]): { events: RepEvent[]; setupMovements: number } {
   const amplitudes = events.map((e) => e.romM).filter((a): a is number => typeof a === 'number' && a > 0);
-  if (amplitudes.length !== events.length) return events; // reps comptées par le boîtier lui-même
+  if (amplitudes.length !== events.length) return { events, setupMovements: 0 }; // comptées par le boîtier
   const reference = referenceFor(amplitudes, events[0]?.priorRomM ?? null);
-  if (!reference) return events;
-  return events.map((e) => {
+  if (!reference) return { events, setupMovements: 0 };
+  const rescored = events.map((e) => {
     const romPercent = Math.round(Math.min(150, ((e.romM as number) / reference) * 100));
     const partial = romPercent < DETECTOR_SETTINGS.partialPercent;
     return { ...e, romPercent, flags: partial ? e.flags | REP_FLAGS.partial : e.flags & ~REP_FLAGS.partial };
   });
+  const firstFull = rescored.findIndex((e) => e.romPercent >= DETECTOR_SETTINGS.partialPercent);
+  const kept = rescored.filter((e, i) => !(firstFull > 0 && i < firstFull && e.romPercent < SETUP_PERCENT));
+  return {
+    events: kept.map((e, i) => ({ ...e, index: i + 1 })),
+    setupMovements: rescored.length - kept.length,
+  };
+}
+
+export function finalizeSetEvents(events: RepEvent[]): RepEvent[] {
+  return finalizeSetEventsDetailed(events).events;
 }
 
 const avg = (values: number[]) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0);
@@ -69,7 +86,9 @@ export function analyzeSet(
   options: { loadKg: number; tempo?: string | null; bodyWeightKg?: number | null; source: TransportKind }
 ): SetSensorSummary | null {
   if (events.length === 0) return null;
-  events = finalizeSetEvents(events);
+  const finalized = finalizeSetEventsDetailed(events);
+  events = finalized.events;
+  if (events.length === 0) return null;
 
   const velocities = events.map((e) => e.meanVelocity);
   const meanVelocity = avg(velocities);
@@ -105,6 +124,7 @@ export function analyzeSet(
   return {
     source: options.source,
     reps: events.length,
+    setupMovements: finalized.setupMovements,
     meanVelocity: round(meanVelocity, 3),
     bestVelocity: round(bestVelocity, 3),
     peakVelocity: round(Math.max(...events.map((e) => e.peakVelocity)), 3),

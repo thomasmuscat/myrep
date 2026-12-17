@@ -585,7 +585,7 @@ export default function WorkoutScreen() {
     const sensor = sensorSource && events.length
       ? analyzeSet(events, { loadKg: weight ?? 0, tempo: currentExercise?.tempo, bodyWeightKg, source: sensorSource }) ?? undefined
       : undefined;
-    const set = { setNumber, reps, weight: weight ?? 0, completedAt: new Date().toISOString(), sensor };
+    const set = { setNumber, reps: Math.max(0, reps - (sensor?.setupMovements ?? 0)), weight: weight ?? 0, completedAt: new Date().toISOString(), sensor };
     setPerformed(prev => {
       const index = prev.findIndex(e => e.name === exerciseName);
       if (index === -1) return [...prev, { name: exerciseName, sets: [set] }];
@@ -683,11 +683,13 @@ export default function WorkoutScreen() {
 
     const previousSets = performed.find(e => e.name === currentExercise.name)?.sets ?? [];
     const sensor = recordSet(currentExercise.name, currentSetIndex + 1, currentReps, currentExercise.weight);
+    // Les gestes de mise en place (sortir la barre…) comptés en direct sont retirés en fin de série.
+    const repsDone = Math.max(0, currentReps - (sensor?.setupMovements ?? 0));
 
     // Moteur de décision MyRep : toutes les formules, sans connexion.
-    const decision = currentReps > 0
+    const decision = repsDone > 0
       ? decideNextSet({
-          reps: currentReps,
+          reps: repsDone,
           targetReps: currentExercise.reps || null,
           loadKg: currentExercise.weight ?? 0,
           sensor,
@@ -700,7 +702,7 @@ export default function WorkoutScreen() {
     const seriesPerformance: SeriesPerformance = {
       exercise_name: currentExercise.name,
       weight_kg: currentExercise.weight ?? 0,
-      reps: currentReps,
+      reps: repsDone,
       set_number: currentSetIndex + 1,
       target_reps: currentExercise.reps || null,
       tempo: currentExercise.tempo ?? null,
@@ -728,7 +730,7 @@ export default function WorkoutScreen() {
     const nextExerciseName = workout.exercises[currentExerciseIndex + 1]?.name ?? null;
     // Pas de conseil après la toute dernière série : le récap de fin de séance prend le relais.
     const isLastSet = setsRemaining === 0 && !nextExerciseName;
-    if (aiFeatures?.series_feedback && currentReps > 0 && !isLastSet) {
+    if (aiFeatures?.series_feedback && repsDone > 0 && !isLastSet) {
       coachService.getSeriesFeedback(seriesPerformance, {
         next: {
           sets_remaining: setsRemaining,

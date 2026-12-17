@@ -3,12 +3,13 @@
  * annotations « rep », « demi-rep », « parasite ») et ce que l'algorithme a décidé.
  *
  * Ces fichiers servent à régler l'algorithme sur de vraies données : on les rejoue dans
- * `RepDetector` et on compare avec tes annotations (voir `scoreRecording` et
+ * `CycleRepDetector` et on compare avec tes annotations (voir `scoreRecording` et
  * tests/lab-recordings.test.ts, qui rejoue automatiquement tout fichier placé dans
  * tests/recordings/).
  */
 import { finalizeSetEvents } from './setAnalysis';
-import { RepDetector, type AccelSample, type MovementVerdict } from './repDetector';
+import type { AccelSample, MovementVerdict } from './repDetector';
+import { CycleRepDetector } from './cycleDetector';
 import { concentricDirectionFor } from './rawRepSource';
 import type { RepEvent } from './protocol';
 import { REP_FLAGS } from './protocol';
@@ -61,7 +62,7 @@ export interface RecordingScore {
 /** Rejoue un enregistrement dans l'algorithme et compare avec tes annotations. */
 export function scoreRecording(recording: LabRecording): RecordingScore {
   const reps: RepEvent[] = [];
-  const detector = new RepDetector({
+  const detector = new CycleRepDetector({
     concentricDirection: concentricDirectionFor(recording.exercise),
     onRep: (e) => reps.push(e),
   });
