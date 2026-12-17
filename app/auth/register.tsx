@@ -1,9 +1,16 @@
-import { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator } from 'react-native';
+/**
+ * Création du profil, étape 1 sur 2 : le compte (nom, email, mot de passe).
+ * Même logique qu'avant (validation, brouillon d'inscription), nouvelle présentation.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { Mail, Lock, User, ArrowLeft, ArrowRight } from 'lucide-react-native';
+import { Check } from 'lucide-react-native';
 import { getSession } from '../../components/SupabaseAuthService';
 import { setRegistrationDraft } from '../../components/RegistrationDraft';
+import { Field, type FieldRef, Notice, PrimaryButton, StepHeader, authStyles } from '../../components/auth/AuthKit';
+import { colors, fonts } from '../../constants/theme';
 
 export default function Register() {
   const [name, setName] = useState('');
@@ -11,269 +18,97 @@ export default function Register() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [isLoading] = useState(false);
+  const emailRef = useRef<FieldRef>(null);
+  const passRef = useRef<FieldRef>(null);
+  const pass2Ref = useRef<FieldRef>(null);
 
   useEffect(() => {
-    const checkAuthState = async () => {
-      const session = await getSession();
-      if (session) {
-        console.log('User already logged in, redirecting to app');
-        router.replace('/(tabs)');
-      }
-    };
-
-    checkAuthState();
+    getSession().then((session) => session && router.replace('/(tabs)')).catch(() => {});
   }, []);
 
   const handleNext = () => {
-    // Valider les entrées
     if (!name || !email || !password || !confirmPassword) {
-      setError('Veuillez remplir tous les champs');
+      setError('Remplis tous les champs.');
       return;
     }
-    
     if (password !== confirmPassword) {
-      setError('Les mots de passe ne correspondent pas');
+      setError('Les mots de passe ne correspondent pas.');
       return;
     }
-    
-    // Vérifier le format de l'email
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email)) {
-      setError('Veuillez entrer une adresse email valide');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Entre une adresse email valide.');
       return;
     }
-    
-    // Vérifier la complexité du mot de passe
     if (password.length < 6) {
-      setError('Le mot de passe doit contenir au moins 6 caractères');
+      setError('Le mot de passe doit contenir au moins 6 caractères.');
       return;
     }
-    
-    // Stocker les informations de base et passer à l'étape suivante
+    setError(null);
     setRegistrationDraft({ name: name.trim(), email: email.trim().toLowerCase(), password });
     router.push('/auth/register-step2');
   };
 
-  // Pour faciliter les tests, ajoutons un bouton de remplissage rapide
-  const handleQuickFill = () => {
-    setName('Utilisateur Test');
-    setEmail('test@example.com');
-    setPassword('password123');
-    setConfirmPassword('password123');
-  };
+  const longEnough = password.length >= 6;
+  const same = confirmPassword.length > 0 && confirmPassword === password;
 
   return (
-    <KeyboardAvoidingView 
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      style={styles.container}
-    >
-      <ScrollView contentContainerStyle={styles.scrollContainer}>
-        <TouchableOpacity 
-          style={styles.backButton} 
-          onPress={() => router.back()}
-        >
-          <ArrowLeft size={24} color="#333" />
-        </TouchableOpacity>
-        
-        <View style={styles.headerContainer}>
-          <Text style={styles.headerTitle}>Créer un compte</Text>
-          <Text style={styles.headerSubtitle}>Étape 1/2 : Informations de base</Text>
-        </View>
-
-        <View style={styles.formContainer}>
-          {error && <Text style={styles.errorText}>{error}</Text>}
-          
-          <View style={styles.inputContainer}>
-            <User size={20} color="#666" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Nom complet"
-              placeholderTextColor="#AAAAAA"
-              value={name}
-              onChangeText={setName}
-              autoCapitalize="words"
-            />
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <StepHeader step={1} onBack={() => (router.canGoBack() ? router.back() : router.replace('/auth'))} />
+          <View>
+            <Text style={[authStyles.title, { fontSize: 32 }]}>Crée ton compte</Text>
+            <Text style={authStyles.subtitle}>Tes séances, tes records et ton boîtier, sauvegardés et retrouvés sur tous tes appareils.</Text>
+          </View>
+          {error && <Notice>{error}</Notice>}
+          <Field label="Nom complet" placeholder="Prénom Nom" value={name} onChangeText={setName} autoComplete="name" textContentType="name" returnKeyType="next" onSubmitEditing={() => emailRef.current?.focus()} />
+          <Field ref={emailRef} label="Email" placeholder="toi@exemple.fr" value={email} onChangeText={setEmail} autoCapitalize="none" autoComplete="email" keyboardType="email-address" textContentType="emailAddress" returnKeyType="next" onSubmitEditing={() => passRef.current?.focus()} />
+          <Field ref={passRef} label="Mot de passe" placeholder="••••••••" value={password} onChangeText={setPassword} secret autoComplete="password-new" textContentType="newPassword" returnKeyType="next" onSubmitEditing={() => pass2Ref.current?.focus()} />
+          <Field ref={pass2Ref} label="Confirmation" placeholder="••••••••" value={confirmPassword} onChangeText={setConfirmPassword} secret autoComplete="password-new" textContentType="newPassword" returnKeyType="go" onSubmitEditing={handleNext} />
+          <View style={{ gap: 6 }}>
+            <Rule ok={longEnough} text="6 caractères minimum" />
+            <Rule ok={same} text="Les deux mots de passe sont identiques" />
           </View>
 
-          <View style={styles.inputContainer}>
-            <Mail size={20} color="#666" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Email"
-              placeholderTextColor="#AAAAAA"
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-            />
-          </View>
-
-          <View style={styles.inputContainer}>
-            <Lock size={20} color="#666" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Mot de passe"
-              placeholderTextColor="#AAAAAA"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-            />
-          </View>
-
-          <View style={styles.inputContainer}>
-            <Lock size={20} color="#666" style={styles.inputIcon} />
-            <TextInput
-              style={styles.input}
-              placeholder="Confirmer le mot de passe"
-              placeholderTextColor="#AAAAAA"
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              secureTextEntry
-            />
-          </View>
-
-          <TouchableOpacity 
-            onPress={handleNext} 
-            style={styles.nextButton}
-            disabled={isLoading}
-          >
-            {isLoading ? (
-              <ActivityIndicator size="small" color="#fff" />
-            ) : (
-              <>
-                <Text style={styles.nextButtonText}>Suivant</Text>
-                <ArrowRight size={20} color="#fff" />
-              </>
-            )}
-          </TouchableOpacity>
-
-          {/* Outil de développement uniquement : jamais visible dans une version publiée. */}
           {__DEV__ && (
             <TouchableOpacity
-              style={styles.testFillButton}
-              onPress={handleQuickFill}
+              style={styles.devFill}
+              onPress={() => {
+                setName('Utilisateur Test');
+                setEmail('test@example.com');
+                setPassword('password123');
+                setConfirmPassword('password123');
+              }}
+              accessibilityRole="button"
             >
-              <Text style={styles.testFillText}>Remplir avec des données de test</Text>
+              <Text style={authStyles.linkText}>Remplir avec des données de test (dev)</Text>
             </TouchableOpacity>
           )}
-
-          <Text style={styles.termsText}>
-            En vous inscrivant, vous acceptez nos Conditions d'utilisation et notre Politique de confidentialité
-          </Text>
+        </ScrollView>
+        <View style={styles.footer}>
+          <PrimaryButton label="Continuer" onPress={handleNext} />
+          <Text style={authStyles.small}>En créant un compte, tu acceptes les Conditions d’utilisation et la Politique de confidentialité.</Text>
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+function Rule({ ok, text }: { ok: boolean; text: string }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <View style={[styles.ruleDot, ok && styles.ruleDotOk]}>{ok && <Check size={12} color="#fff" />}</View>
+      <Text style={[styles.ruleText, ok && { color: colors.primaryDark }]}>{text}</Text>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  scrollContainer: {
-    flexGrow: 1,
-    padding: 20,
-  },
-  backButton: {
-    marginTop: 40,
-    marginBottom: 20,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerContainer: {
-    marginBottom: 30,
-  },
-  headerTitle: {
-    fontFamily: 'Ibrand',
-    fontSize: 28,
-    color: '#333',
-    marginBottom: 10,
-  },
-  headerSubtitle: {
-    fontSize: 16,
-    color: '#666',
-    fontFamily: 'Inter-Regular',
-  },
-  formContainer: {
-    width: '100%',
-  },
-  errorText: {
-    color: '#ff3b30',
-    marginBottom: 10,
-    textAlign: 'center',
-    padding: 10,
-    backgroundColor: 'rgba(255, 59, 48, 0.1)',
-    borderRadius: 5,
-    fontFamily: 'Inter-Regular',
-  },
-  inputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#fff',
-    borderRadius: 10,
-    marginBottom: 15,
-    paddingHorizontal: 15,
-    height: 55,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  inputIcon: {
-    marginRight: 10,
-  },
-  input: {
-    flex: 1,
-    height: '100%',
-    fontFamily: 'Inter-Regular',
-    fontSize: 16,
-    color: '#333',
-  },
-  nextButton: {
-    backgroundColor: '#648564',
-    borderRadius: 10,
-    height: 55,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 10,
-    shadowColor: '#648564',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 3,
-    flexDirection: 'row',
-  },
-  nextButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-    fontFamily: 'Inter-SemiBold',
-    marginRight: 10,
-  },
-  testFillButton: {
-    backgroundColor: '#f0f0f0',
-    borderRadius: 10,
-    height: 45,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 15,
-  },
-  testFillText: {
-    color: '#666',
-    fontSize: 14,
-  },
-  termsText: {
-    color: '#999',
-    textAlign: 'center',
-    marginTop: 20,
-    fontSize: 12,
-    fontFamily: 'Inter-Regular',
-  },
+  container: { flex: 1, backgroundColor: colors.background },
+  content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 24, gap: 16 },
+  footer: { paddingHorizontal: 24, paddingTop: 10, paddingBottom: 16, gap: 10, backgroundColor: colors.background },
+  devFill: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  ruleDot: { width: 18, height: 18, borderRadius: 9, borderWidth: 1.5, borderColor: '#C6CCC6', alignItems: 'center', justifyContent: 'center' },
+  ruleDotOk: { backgroundColor: colors.primary, borderColor: colors.primary },
+  ruleText: { fontFamily: fonts.regular, fontSize: 12, color: colors.textSecondary },
 });

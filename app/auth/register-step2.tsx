@@ -1,15 +1,36 @@
+/**
+ * Création du profil, étape 2 sur 2 : âge, poids, taille, niveau et objectif principal.
+ * Même logique d'inscription qu'avant (validation, signUp, profil de secours, e-mail de
+ * confirmation), nouvelle présentation.
+ */
 import { useState } from 'react';
-import { View, Text, StyleSheet, KeyboardAvoidingView, Platform, ScrollView, TouchableOpacity, TextInput } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, Weight, Ruler, Calendar, Target, Check } from 'lucide-react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
 import { signUp } from '../../components/SupabaseAuthService';
 import { supabase } from '../../components/SupabaseClient';
 import { getRegistrationDraft, clearRegistrationDraft } from '../../components/RegistrationDraft';
+import { Field, Notice, PrimaryButton, StepHeader, authStyles } from '../../components/auth/AuthKit';
+import { colors, fonts } from '../../constants/theme';
+
+const levelOptions = [
+  { value: 'debutant', label: 'Débutant', hint: 'Moins d’un an de musculation régulière.' },
+  { value: 'intermediaire', label: 'Intermédiaire', hint: '1 à 3 ans de pratique, tu connais les mouvements de base.' },
+  { value: 'confirme', label: 'Confirmé', hint: 'Plus de 3 ans, tu suis déjà des programmes structurés.' },
+];
+
+const goalOptions = [
+  { value: 'force', label: 'Force', desc: 'Soulever plus lourd' },
+  { value: 'masse', label: 'Prise de masse', desc: 'Gagner du muscle' },
+  { value: 'tonicite', label: 'Tonicité', desc: 'Se raffermir' },
+  { value: 'endurance', label: 'Endurance', desc: 'Tenir plus longtemps' },
+  { value: 'explosivite', label: 'Explosivité', desc: 'Être plus rapide' },
+  { value: 'perte', label: 'Perte de poids', desc: 'Affiner la silhouette' },
+];
 
 export default function RegisterStep2() {
   const draft = getRegistrationDraft();
-  
+
   const [age, setAge] = useState<string>('');
   const [weight, setWeight] = useState<string>('');
   const [height, setHeight] = useState<string>('');
@@ -18,23 +39,6 @@ export default function RegisterStep2() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-
-  // Options pour le niveau
-  const levelOptions = [
-    { value: 'debutant', label: 'Débutant' },
-    { value: 'intermediaire', label: 'Intermédiaire' },
-    { value: 'confirme', label: 'Confirmé' }
-  ];
-
-  // Options pour l'objectif
-  const goalOptions = [
-    { value: 'force', label: 'Force' },
-    { value: 'masse', label: 'Prise de masse' },
-    { value: 'tonicite', label: 'Tonicité' },
-    { value: 'endurance', label: 'Endurance' },
-    { value: 'explosivite', label: 'Explosivité' },
-    { value: 'perte', label: 'Perte de poids' }
-  ];
 
   const handleRegister = async () => {
     // Vérifier que toutes les informations sont remplies
@@ -113,292 +117,79 @@ export default function RegisterStep2() {
     }
   };
 
+  const levelHint = levelOptions.find((l) => l.value === level)?.hint ?? 'Choisis ton niveau : il règle les charges proposées au départ.';
+
   return (
-    <KeyboardAvoidingView 
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      style={styles.container}
-    >
-      <ScrollView contentContainerStyle={styles.scrollContainer}>
-        <TouchableOpacity 
-          style={styles.backButton} 
-          onPress={() => router.back()}
-        >
-          <ArrowLeft size={24} color="#333" />
-        </TouchableOpacity>
-        
-        <View style={styles.headerContainer}>
-          <Text style={styles.headerTitle}>Compléter votre profil</Text>
-          <Text style={styles.headerSubtitle}>Étape 2/2 : Informations physiques et objectifs</Text>
-        </View>
+    <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+          <StepHeader step={2} onBack={() => (router.canGoBack() ? router.back() : router.replace('/auth/register'))} />
+          <View>
+            <Text style={[authStyles.title, { fontSize: 32 }]}>Ton profil</Text>
+            <Text style={authStyles.subtitle}>Ces infos servent à proposer tes charges, situer ton MPI et adapter le coach. Modifiables à tout moment.</Text>
+          </View>
+          {error && <Notice>{error}</Notice>}
+          {info && <Notice tone="info" onPress={() => router.replace('/auth')}>{info}{'\n'}Aller à la connexion</Notice>}
 
-        <View style={styles.formContainer}>
-          {error && <Text style={styles.errorText}>{error}</Text>}
-          {info && (
-            <TouchableOpacity onPress={() => router.replace('/auth/login-form')} accessibilityRole="button">
-              <Text style={[styles.errorText, { color: '#2F6B3A' }]}>{info}{'\n'}Aller à la connexion</Text>
-            </TouchableOpacity>
-          )}
-          
-          <Animated.View entering={FadeInDown.delay(100).springify()}>
-            <Text style={styles.sectionTitle}>
-              <Calendar size={18} color="#648564" style={styles.sectionIcon} /> Âge
-            </Text>
-            <View style={styles.inputContainer}>
-              <TextInput
-                style={styles.input}
-                placeholder="Entrez votre âge (ans)"
-                placeholderTextColor="#AAAAAA"
-                value={age}
-                onChangeText={setAge}
-                keyboardType="numeric"
-                maxLength={3}
-              />
-            </View>
-          </Animated.View>
-          
-          <Animated.View entering={FadeInDown.delay(200).springify()}>
-            <Text style={styles.sectionTitle}>
-              <Weight size={18} color="#648564" style={styles.sectionIcon} /> Poids
-            </Text>
-            <View style={styles.inputContainer}>
-              <TextInput
-                style={styles.input}
-                placeholder="Entrez votre poids (kg)"
-                placeholderTextColor="#AAAAAA"
-                value={weight}
-                onChangeText={setWeight}
-                keyboardType="numeric"
-                maxLength={5}
-              />
-            </View>
-          </Animated.View>
-          
-          <Animated.View entering={FadeInDown.delay(300).springify()}>
-            <Text style={styles.sectionTitle}>
-              <Ruler size={18} color="#648564" style={styles.sectionIcon} /> Taille
-            </Text>
-            <View style={styles.inputContainer}>
-              <TextInput
-                style={styles.input}
-                placeholder="Entrez votre taille (cm)"
-                placeholderTextColor="#AAAAAA"
-                value={height}
-                onChangeText={setHeight}
-                keyboardType="numeric"
-                maxLength={3}
-              />
-            </View>
-          </Animated.View>
-          
-          <Animated.View entering={FadeInDown.delay(400).springify()}>
-            <Text style={styles.sectionTitle}>
-              <Target size={18} color="#648564" style={styles.sectionIcon} /> Niveau
-            </Text>
-            <View style={styles.optionsContainer}>
-              {levelOptions.map((option, index) => (
-                <TouchableOpacity
-                  key={index}
-                  style={[
-                    styles.optionButton,
-                    level === option.value && styles.optionButtonSelected
-                  ]}
-                  onPress={() => setLevel(option.value)}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      level === option.value && styles.optionTextSelected
-                    ]}
-                  >
-                    {option.label}
-                  </Text>
-                  {level === option.value && (
-                    <View style={styles.checkIconContainer}>
-                      <Check size={16} color="#fff" />
-                    </View>
-                  )}
-                </TouchableOpacity>
-              ))}
-            </View>
-          </Animated.View>
-          
-          <Animated.View entering={FadeInDown.delay(500).springify()}>
-            <Text style={styles.sectionTitle}>
-              <Target size={18} color="#648564" style={styles.sectionIcon} /> Objectif
-            </Text>
-            <View style={styles.optionsContainer}>
-              {goalOptions.map((option, index) => (
-                <TouchableOpacity
-                  key={index}
-                  style={[
-                    styles.optionButton,
-                    goal === option.value && styles.optionButtonSelected
-                  ]}
-                  onPress={() => setGoal(option.value)}
-                >
-                  <Text
-                    style={[
-                      styles.optionText,
-                      goal === option.value && styles.optionTextSelected
-                    ]}
-                  >
-                    {option.label}
-                  </Text>
-                  {goal === option.value && (
-                    <View style={styles.checkIconContainer}>
-                      <Check size={16} color="#fff" />
-                    </View>
-                  )}
-                </TouchableOpacity>
-              ))}
-            </View>
-          </Animated.View>
+          <View style={styles.bodyRow}>
+            <View style={{ flex: 1 }}><Field label="Âge" unit="ans" value={age} onChangeText={setAge} keyboardType="number-pad" maxLength={3} placeholder="28" /></View>
+            <View style={{ flex: 1 }}><Field label="Poids" unit="kg" value={weight} onChangeText={setWeight} keyboardType="decimal-pad" maxLength={5} placeholder="78" /></View>
+            <View style={{ flex: 1 }}><Field label="Taille" unit="cm" value={height} onChangeText={setHeight} keyboardType="number-pad" maxLength={3} placeholder="180" /></View>
+          </View>
 
-          <Animated.View entering={FadeInDown.delay(600).springify()}>
-            <TouchableOpacity 
-              onPress={handleRegister} 
-              style={styles.registerButton}
-              disabled={isLoading}
-            >
-              <Text style={styles.registerButtonText}>
-                {isLoading ? 'Création du compte...' : 'Créer mon compte'}
-              </Text>
-            </TouchableOpacity>
-          </Animated.View>
+          <View style={{ gap: 8 }}>
+            <Text style={styles.label}>NIVEAU</Text>
+            <View style={styles.segment} accessibilityRole="radiogroup">
+              {levelOptions.map((o) => {
+                const on = level === o.value;
+                return (
+                  <TouchableOpacity key={o.value} style={[styles.segmentItem, on && styles.segmentOn]} onPress={() => setLevel(o.value)} accessibilityRole="radio" accessibilityState={{ selected: on }}>
+                    <Text style={[styles.segmentText, on && { color: colors.primaryDeep }]}>{o.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={styles.hint}>{levelHint}</Text>
+          </View>
+
+          <View style={{ gap: 8 }}>
+            <Text style={styles.label}>OBJECTIF PRINCIPAL</Text>
+            <View style={styles.goalGrid} accessibilityRole="radiogroup">
+              {goalOptions.map((o) => {
+                const on = goal === o.value;
+                return (
+                  <TouchableOpacity key={o.value} style={[styles.goal, on && styles.goalOn]} onPress={() => setGoal(o.value)} accessibilityRole="radio" accessibilityState={{ selected: on }}>
+                    <Text style={[styles.goalLabel, on && { color: '#fff' }]}>{o.label}</Text>
+                    <Text style={[styles.goalDesc, on && { color: '#C6DBC6' }]}>{o.desc}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </ScrollView>
+        <View style={styles.footer}>
+          <PrimaryButton label="Créer mon compte" onPress={handleRegister} loading={isLoading} />
+          <Text style={authStyles.small}>Tu pourras connecter ton boîtier MyRep juste après.</Text>
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  scrollContainer: {
-    flexGrow: 1,
-    padding: 20,
-  },
-  backButton: {
-    marginTop: 40,
-    marginBottom: 20,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerContainer: {
-    marginBottom: 30,
-  },
-  headerTitle: {
-    fontFamily: 'Ibrand',
-    fontSize: 28,
-    color: '#333',
-    marginBottom: 10,
-  },
-  headerSubtitle: {
-    fontSize: 16,
-    color: '#666',
-    fontFamily: 'Inter-Regular',
-  },
-  formContainer: {
-    width: '100%',
-  },
-  errorText: {
-    color: '#ff3b30',
-    marginBottom: 10,
-    textAlign: 'center',
-    fontFamily: 'Inter-Regular',
-  },
-  sectionTitle: {
-    fontFamily: 'Ibrand',
-    fontSize: 18,
-    color: '#333',
-    marginBottom: 15,
-    marginTop: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  sectionIcon: {
-    marginRight: 8,
-  },
-  inputContainer: {
-    backgroundColor: '#fff',
-    borderRadius: 10,
-    paddingHorizontal: 15,
-    paddingVertical: 12,
-    marginBottom: 15,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  input: {
-    fontSize: 16,
-    color: '#333',
-    fontFamily: 'Inter-Regular',
-  },
-  optionsContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-  },
-  optionButton: {
-    backgroundColor: '#fff',
-    borderRadius: 10,
-    padding: 15,
-    marginBottom: 10,
-    width: '48%',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  optionButtonSelected: {
-    backgroundColor: '#648564',
-  },
-  optionText: {
-    fontSize: 14,
-    color: '#333',
-    fontFamily: 'Inter-Medium',
-  },
-  optionTextSelected: {
-    color: '#fff',
-  },
-  checkIconContainer: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.3)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  registerButton: {
-    backgroundColor: '#648564',
-    borderRadius: 10,
-    height: 55,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 30,
-    marginBottom: 20,
-    shadowColor: '#648564',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    elevation: 3,
-  },
-  registerButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-    fontFamily: 'Inter-SemiBold',
-  },
+  container: { flex: 1, backgroundColor: colors.background },
+  content: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 24, gap: 18 },
+  footer: { paddingHorizontal: 24, paddingTop: 10, paddingBottom: 16, gap: 10, backgroundColor: colors.background },
+  bodyRow: { flexDirection: 'row', gap: 8 },
+  label: { fontFamily: fonts.bold, fontSize: 12, letterSpacing: 1, color: colors.primaryDark },
+  segment: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 14, backgroundColor: '#E8ECE8' },
+  segmentItem: { flex: 1, minHeight: 44, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  segmentOn: { backgroundColor: colors.surface },
+  segmentText: { fontFamily: fonts.bold, fontSize: 13, color: '#4B5563' },
+  hint: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, color: colors.textSecondary },
+  goalGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  goal: { width: '48.5%', minHeight: 58, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, paddingHorizontal: 12, paddingVertical: 8, justifyContent: 'center', gap: 2 },
+  goalOn: { backgroundColor: colors.primaryDeep, borderColor: colors.primaryDeep },
+  goalLabel: { fontFamily: fonts.bold, fontSize: 15, color: colors.text },
+  goalDesc: { fontFamily: fonts.regular, fontSize: 12, color: colors.textSecondary },
 });
