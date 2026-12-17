@@ -1,29 +1,66 @@
-import { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Alert, Modal, FlatList, Switch } from 'react-native';
+/**
+ * Création d'une séance (refonte) : nom, objectif d'entraînement, exercices réglables en place,
+ * récapitulatif (séries, durée, volume, séries par muscle). Le boîtier est un plus, pas un passage
+ * obligé : la séance fonctionne avec ou sans lui.
+ *
+ * Fonctions conservées de l'ancien écran : description, catégorie (mêmes valeurs enregistrées :
+ * Force, Masse, Explosivité, Endurance, Tonicité), séries / reps / charge / repos / tempo /
+ * technique par exercice, repos entre exercices, enregistrement. L'interrupteur « séance publique »
+ * est retiré : il n'était enregistré nulle part (aucune colonne, rien ne le lisait).
+ */
+import { useMemo, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Alert, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { ArrowLeft, Plus, Trash2, Search, X, ChevronRight, Zap } from 'lucide-react-native';
+import { ArrowLeft, Plus, Search, X, ChevronDown, ChevronRight, Zap, Info, Sparkles, Bluetooth, Check } from 'lucide-react-native';
 import { router } from 'expo-router';
-import Animated, { FadeInDown } from 'react-native-reanimated';
-import { Exercise, saveWorkout as saveWorkoutToStorage } from '../../components/WorkoutStorage';
-import { getExercisesByCategory } from '../../components/ExerciseData';
+import { Exercise, saveWorkout as saveWorkoutToStorage, TechniqueParameters } from '../../components/WorkoutStorage';
+import { exerciseCategories, exercisesList, type ExerciseData } from '../../components/ExerciseData';
 import { trainingTechniques, TechniqueType } from '../../components/TrainingTechniques';
 import TechniqueConfigModal from '../../components/TechniqueConfigModal';
-import { TechniqueParameters } from '../../components/WorkoutStorage';
+import { DeviceManager, useDevice } from '../../components/device/DeviceManager';
+import { normalizeExercise } from '../../components/velocityProfile';
+import { colors, fonts } from '../../constants/theme';
 
 /** Identifiant local temporaire (avant enregistrement en base). */
 const newLocalId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+/** Objectifs : `value` est la catégorie enregistrée (inchangée), `label` ce qu'on affiche. */
+const GOALS = [
+  { value: 'Force', label: 'Force', sub: '1–5 reps · charges lourdes', reps: 5, rest: 180, rir: 'Garder 2 reps en réserve',
+    hint: 'Peu de reps avec des charges lourdes et de longues pauses : tu apprends à produire plus de force.' },
+  { value: 'Masse', label: 'Hypertrophie', sub: '6–12 reps · volume', reps: 10, rest: 90, rir: 'S’arrêter à 1–3 reps de l’échec',
+    hint: 'Le muscle grossit avec le volume : assez de séries, des reps proches de l’échec (1 à 3 en réserve) et une exécution contrôlée.' },
+  { value: 'Explosivité', label: 'Puissance', sub: '3–6 reps · explosif', reps: 4, rest: 150, rir: 'Garder 3 reps en réserve',
+    hint: 'Charges moyennes poussées le plus vite possible, loin de l’échec, pour gagner en explosivité.' },
+  { value: 'Endurance', label: 'Endurance', sub: '15+ reps · repos courts', reps: 15, rest: 60, rir: 'S’arrêter à 1–2 reps de l’échec',
+    hint: 'Charges légères, beaucoup de reps et peu de repos : tu tiens l’effort plus longtemps.' },
+  { value: 'Tonicité', label: 'Tonicité', sub: '10–15 reps · contrôle', reps: 12, rest: 60, rir: 'S’arrêter à 2–3 reps de l’échec',
+    hint: 'Charges modérées et mouvement contrôlé : un travail complet, sans aller jusqu’à l’épuisement.' },
+] as const;
+type Goal = (typeof GOALS)[number];
+
+const MUSCLE_GROUPS = exerciseCategories.filter((c) => ['pectoraux', 'dos', 'epaules', 'bras', 'jambes', 'abdominaux'].includes(c.id));
+const muscleName = (id: string) => MUSCLE_GROUPS.find((g) => g.id === id)?.name ?? 'Autre';
+
+/** Tempo cible (excentrique-pause-concentrique-pause) : mesuré par le boîtier pendant la séance. */
+const TEMPO_PRESETS: (string | null)[] = [null, '2-0-1-0', '3-0-1-0', '3-1-1-0', '4-0-1-0', '2-1-X-0'];
+
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const fr = (n: number) => String(Math.round(n * 10) / 10).replace('.', ',');
+
 export default function CreateWorkoutScreen() {
+  const device = useDevice();
   const [workoutName, setWorkoutName] = useState('');
   const [workoutDescription, setWorkoutDescription] = useState('');
   const [exercises, setExercises] = useState<Exercise[]>([]);
-  const [isPublic, setIsPublic] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState('Force');
+  /** Groupe musculaire de chaque exercice ajouté (pour le récap « séries par muscle »). */
+  const [muscleOf, setMuscleOf] = useState<Record<string, string>>({});
+  const [goalValue, setGoalValue] = useState<Goal['value']>('Masse');
+  const [openId, setOpenId] = useState<string | null>(null);
   const [restTimeBetweenExercises, setRestTimeBetweenExercises] = useState(90);
   const [isSaving, setIsSaving] = useState(false);
-  const [showExerciseModal, setShowExerciseModal] = useState(false);
-  const [showExerciseListModal, setShowExerciseListModal] = useState(false);
-  const [selectedMuscleGroup, setSelectedMuscleGroup] = useState('');
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerMuscle, setPickerMuscle] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [showWeightModal, setShowWeightModal] = useState(false);
   const [weightInput, setWeightInput] = useState('');
@@ -33,639 +70,446 @@ export default function CreateWorkoutScreen() {
   const [showTechniqueConfigModal, setShowTechniqueConfigModal] = useState(false);
   const [configTechniqueType, setConfigTechniqueType] = useState<TechniqueType>(TechniqueType.STANDARD);
 
-  // Categories with colors
-  const categories = [
-    { name: 'Force', color: '#8BAD8B' },
-    { name: 'Masse', color: '#A8C3A8' },
-    { name: 'Tonicité', color: '#C6DBC6' },
-    { name: 'Endurance', color: '#D8E8D8' },
-    { name: 'Explosivité', color: '#B8D0B8' },
-  ];
+  const goal = GOALS.find((g) => g.value === goalValue) ?? GOALS[1];
+  const learned = useMemo(() => new Map(DeviceManager.learnedAmplitudes().map((a) => [normalizeExercise(a.exercise), a.romM])), []);
 
-  // Muscle groups for exercise selection
-  const muscleGroups = [
-    { id: 'pectoraux', name: 'Pectoraux' },
-    { id: 'dos', name: 'Dos' },
-    { id: 'epaules', name: 'Épaules' },
-    { id: 'bras', name: 'Bras' },
-    { id: 'jambes', name: 'Jambes' },
-    { id: 'abdominaux', name: 'Abdominaux' },
-  ];
+  // --- Exercices --------------------------------------------------------------------------
+  const patch = (id: string, change: (ex: Exercise) => Partial<Exercise>) =>
+    setExercises((list) => list.map((ex) => (ex.id === id ? { ...ex, ...change(ex) } : ex)));
 
-  // Add a new exercise
-  const addExercise = (exerciseData: any) => {
-    const newExercise: Exercise = {
-      id: newLocalId(),
-      name: exerciseData.name,
-      sets: 3,
-      reps: 10,
-      weight: 0,
-      restTime: 60
-    };
-    setExercises([...exercises, newExercise]);
+  const addExercise = (data: ExerciseData) => {
+    const id = newLocalId();
+    setExercises((list) => [...list, { id, name: data.name, sets: 3, reps: goal.reps, weight: 0, restTime: goal.rest }]);
+    setMuscleOf((m) => ({ ...m, [id]: data.category }));
+    setOpenId(id);
+    setPickerOpen(false);
+    setSearchQuery('');
   };
-
-  // Remove an exercise
   const removeExercise = (id: string) => {
-    setExercises(exercises.filter(ex => ex.id !== id));
+    setExercises((list) => list.filter((ex) => ex.id !== id));
+    if (openId === id) setOpenId(null);
   };
+  const cycleTempo = (id: string) =>
+    patch(id, (ex) => ({ tempo: TEMPO_PRESETS[(TEMPO_PRESETS.indexOf(ex.tempo ?? null) + 1) % TEMPO_PRESETS.length] }));
 
-  // Update exercise weight
-  const updateExerciseWeight = (exerciseId: string, newWeight: number) => {
-    setExercises(exercises.map(ex => 
-      ex.id === exerciseId ? { ...ex, weight: newWeight } : ex
-    ));
+  const differsFromGoal = exercises.some((ex) => ex.reps !== goal.reps || ex.restTime !== goal.rest);
+  const applyGoalToAll = () => setExercises((list) => list.map((ex) => ({ ...ex, reps: goal.reps, restTime: goal.rest })));
+
+  // --- Poids exact ------------------------------------------------------------------------
+  const openWeightModal = (exercise: Exercise) => {
+    setSelectedExerciseId(exercise.id);
+    setWeightInput(String(exercise.weight).replace('.', ','));
+    setShowWeightModal(true);
   };
-
-  // Handle weight modal confirm
   const handleWeightConfirm = () => {
-    if (selectedExerciseId) {
-      const weight = parseFloat(weightInput);
-      if (!isNaN(weight)) {
-        updateExerciseWeight(selectedExerciseId, weight);
-      }
-    }
+    const weight = parseFloat(weightInput.replace(',', '.'));
+    if (selectedExerciseId && !isNaN(weight) && weight >= 0) patch(selectedExerciseId, () => ({ weight }));
     setShowWeightModal(false);
   };
 
-  // Open weight modal for an exercise
-  const openWeightModal = (exercise: Exercise) => {
-    setSelectedExerciseId(exercise.id);
-    setWeightInput(exercise.weight.toString());
-    setShowWeightModal(true);
-  };
-
-  // Update exercise sets
-  const updateExerciseSets = (exerciseId: string, change: number) => {
-    setExercises(exercises.map(ex => 
-      ex.id === exerciseId 
-        ? { ...ex, sets: Math.max(1, ex.sets + change) }
-        : ex
-    ));
-  };
-
-  // Update exercise reps
-  const updateExerciseReps = (exerciseId: string, change: number) => {
-    setExercises(exercises.map(ex => 
-      ex.id === exerciseId 
-        ? { ...ex, reps: Math.max(1, ex.reps + change) }
-        : ex
-    ));
-  };
-
-  // Update exercise rest time
-  // Tempo cible (excentrique-pause-concentrique-pause) : mesuré par le boîtier pendant la séance.
-  const TEMPO_PRESETS: (string | null)[] = [null, '2-0-1-0', '3-0-1-0', '3-1-1-0', '4-0-1-0', '2-1-X-0'];
-  const cycleExerciseTempo = (exerciseId: string) => {
-    setExercises(exercises.map(ex => {
-      if (ex.id !== exerciseId) return ex;
-      const index = TEMPO_PRESETS.indexOf(ex.tempo ?? null);
-      return { ...ex, tempo: TEMPO_PRESETS[(index + 1) % TEMPO_PRESETS.length] };
-    }));
-  };
-
-  const updateExerciseRestTime = (exerciseId: string, change: number) => {
-    setExercises(exercises.map(ex =>
-      ex.id === exerciseId
-        ? { ...ex, restTime: Math.max(0, ex.restTime + change) }
-        : ex
-    ));
-  };
-
-  // Update exercise technique
-  const updateExerciseTechnique = (exerciseId: string, techniqueType: TechniqueType, params?: TechniqueParameters, linkedExercises?: Exercise[]) => {
-    setExercises(exercises.map(ex =>
-      ex.id === exerciseId
-        ? { ...ex, techniqueType, techniqueParams: params, linkedExercises }
-        : ex
-    ));
-  };
-
-  // Handle technique selection
+  // --- Techniques -------------------------------------------------------------------------
+  const updateExerciseTechnique = (exerciseId: string, techniqueType: TechniqueType, params?: TechniqueParameters, linkedExercises?: Exercise[]) =>
+    patch(exerciseId, () => ({ techniqueType, techniqueParams: params, linkedExercises }));
   const handleTechniqueSelection = (techniqueType: TechniqueType) => {
     setShowTechniqueModal(false);
-
     if (techniqueType === TechniqueType.STANDARD) {
-      if (selectedExerciseForTechnique) {
-        updateExerciseTechnique(selectedExerciseForTechnique, techniqueType);
-      }
+      if (selectedExerciseForTechnique) updateExerciseTechnique(selectedExerciseForTechnique, techniqueType);
     } else {
       setConfigTechniqueType(techniqueType);
       setShowTechniqueConfigModal(true);
     }
   };
-
-  // Handle technique config save
   const handleTechniqueConfigSave = (params: TechniqueParameters, linkedExercises?: Exercise[]) => {
-    if (selectedExerciseForTechnique) {
-      updateExerciseTechnique(selectedExerciseForTechnique, configTechniqueType, params, linkedExercises);
+    if (selectedExerciseForTechnique) updateExerciseTechnique(selectedExerciseForTechnique, configTechniqueType, params, linkedExercises);
+  };
+  const techniqueName = (exercise: Exercise) =>
+    !exercise.techniqueType || exercise.techniqueType === TechniqueType.STANDARD
+      ? 'Standard'
+      : trainingTechniques.find((t) => t.type === exercise.techniqueType)?.name || 'Standard';
+
+  // --- Récapitulatif ----------------------------------------------------------------------
+  const totalSets = exercises.reduce((s, ex) => s + ex.sets, 0);
+  const durationMin = Math.max(1, Math.round(exercises.reduce((s, ex) => s + (ex.reps * 3 + ex.restTime) * ex.sets, 0) / 60));
+  const volumeKg = exercises.reduce((s, ex) => s + ex.sets * ex.reps * ex.weight, 0);
+  const perMuscle = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const ex of exercises) {
+      const name = muscleName(muscleOf[ex.id] ?? '');
+      counts.set(name, (counts.get(name) ?? 0) + ex.sets);
     }
-  };
+    const max = Math.max(1, ...counts.values());
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, sets]) => ({ name, sets, ratio: sets / max }));
+  }, [exercises, muscleOf]);
 
-  // Open technique modal for an exercise
-  const openTechniqueModal = (exerciseId: string) => {
-    setSelectedExerciseForTechnique(exerciseId);
-    setShowTechniqueModal(true);
-  };
+  // --- Bibliothèque -----------------------------------------------------------------------
+  const library = useMemo(() => {
+    const q = normalizeExercise(searchQuery);
+    return exercisesList.filter(
+      (e) => MUSCLE_GROUPS.some((g) => g.id === e.category) && (!pickerMuscle || e.category === pickerMuscle) && (!q || normalizeExercise(e.name).includes(q))
+    );
+  }, [searchQuery, pickerMuscle]);
 
-  // Get technique name for an exercise
-  const getTechniqueName = (exercise: Exercise): string => {
-    if (!exercise.techniqueType || exercise.techniqueType === TechniqueType.STANDARD) {
-      return 'Standard';
-    }
-    const technique = trainingTechniques.find(t => t.type === exercise.techniqueType);
-    return technique?.name || 'Standard';
-  };
-
-  // Calculate workout duration
-  const calculateWorkoutDuration = (): number => {
-    let totalDuration = 0;
-    exercises.forEach(exercise => {
-      // Time for each set (reps * 3 seconds per rep + rest time)
-      const setDuration = (exercise.reps * 3) + exercise.restTime;
-      totalDuration += setDuration * exercise.sets;
-    });
-    return Math.max(1, Math.round(totalDuration / 60)); // Convert to minutes
-  };
-
-  // Save workout
-  const saveWorkout = async () => {
+  // --- Enregistrement ---------------------------------------------------------------------
+  const saveWorkout = async (start: boolean) => {
     if (!workoutName.trim()) {
-      Alert.alert('Erreur', 'Veuillez donner un nom à votre séance');
+      Alert.alert('Nom manquant', 'Donne un nom à ta séance.');
       return;
     }
-
     if (exercises.length === 0) {
-      Alert.alert('Erreur', 'Veuillez ajouter au moins un exercice');
+      Alert.alert('Aucun exercice', 'Ajoute au moins un exercice.');
       return;
     }
-
     try {
       setIsSaving(true);
-      
-      const workoutData = {
+      const saved = await saveWorkoutToStorage({
         name: workoutName,
         description: workoutDescription,
-        duration: calculateWorkoutDuration(),
+        duration: durationMin,
         exercises,
-        isPublic,
-        category: selectedCategory,
-        restTimeBetweenExercises
-      };
-      
-      await saveWorkoutToStorage(workoutData);
-
-      router.back();
+        category: goal.value,
+        restTimeBetweenExercises,
+      });
+      if (start && saved?.id) router.replace(`/workout/${saved.id}`);
+      else router.back();
     } catch (error) {
-      Alert.alert('Erreur', 'Une erreur est survenue lors de l\'enregistrement');
+      Alert.alert('Erreur', 'Une erreur est survenue lors de l’enregistrement.');
       console.error(error);
     } finally {
       setIsSaving(false);
     }
   };
 
-  // Render an exercise item
-  const renderExerciseItem = (exercise: Exercise) => (
-    <View key={exercise.id} style={styles.exerciseCard}>
-      <View style={styles.exerciseHeader}>
-        <Text style={styles.exerciseName}>{exercise.name}</Text>
-        <TouchableOpacity
-          style={styles.removeButton}
-          onPress={() => removeExercise(exercise.id)}
-        >
-          <Trash2 size={20} color="#FF3B30" />
-        </TouchableOpacity>
-      </View>
-
-      {/* Technique Selector */}
-      <TouchableOpacity
-        style={styles.techniqueSelector}
-        onPress={() => openTechniqueModal(exercise.id)}
-      >
-        <View style={styles.techniqueSelectorLeft}>
-          <Zap size={16} color="#FF9500" />
-          <Text style={styles.techniqueSelectorLabel}>Technique:</Text>
-          <Text style={styles.techniqueSelectorValue}>{getTechniqueName(exercise)}</Text>
-        </View>
-        <ChevronRight size={16} color="#8E8E93" />
-      </TouchableOpacity>
-
-      {/* Linked Exercises */}
-      {exercise.linkedExercises && exercise.linkedExercises.length > 0 && (
-        <View style={styles.linkedExercisesContainer}>
-          <Text style={styles.linkedExercisesTitle}>Exercices liés:</Text>
-          {exercise.linkedExercises.map((linkedEx, index) => (
-            <View key={linkedEx.id} style={styles.linkedExerciseItem}>
-              <Text style={styles.linkedExerciseText}>
-                {index + 2}. {linkedEx.name}
-              </Text>
-            </View>
-          ))}
-        </View>
-      )}
-
-      <View style={styles.exerciseControls}>
-        <View style={styles.controlGroup}>
-          <Text style={styles.controlLabel}>Séries</Text>
-          <View style={styles.counterContainer}>
-            <TouchableOpacity 
-              style={styles.counterButton}
-              onPress={() => updateExerciseSets(exercise.id, -1)}
-            >
-              <Text style={styles.counterButtonText}>-</Text>
-            </TouchableOpacity>
-            <Text style={styles.counterValue}>{exercise.sets}</Text>
-            <TouchableOpacity 
-              style={styles.counterButton}
-              onPress={() => updateExerciseSets(exercise.id, 1)}
-            >
-              <Text style={styles.counterButtonText}>+</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <View style={styles.controlGroup}>
-          <Text style={styles.controlLabel}>Répétitions</Text>
-          <View style={styles.counterContainer}>
-            <TouchableOpacity 
-              style={styles.counterButton}
-              onPress={() => updateExerciseReps(exercise.id, -1)}
-            >
-              <Text style={styles.counterButtonText}>-</Text>
-            </TouchableOpacity>
-            <Text style={styles.counterValue}>{exercise.reps}</Text>
-            <TouchableOpacity 
-              style={styles.counterButton}
-              onPress={() => updateExerciseReps(exercise.id, 1)}
-            >
-              <Text style={styles.counterButtonText}>+</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <View style={styles.controlGroup}>
-          <Text style={styles.controlLabel}>Poids (kg)</Text>
-          <TouchableOpacity 
-            style={styles.weightButton}
-            onPress={() => openWeightModal(exercise)}
-          >
-            <Text style={styles.weightButtonText}>{exercise.weight}</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.controlGroup}>
-          <Text style={styles.controlLabel}>Repos (sec)</Text>
-          <View style={styles.counterContainer}>
-            <TouchableOpacity 
-              style={styles.counterButton}
-              onPress={() => updateExerciseRestTime(exercise.id, -5)}
-            >
-              <Text style={styles.counterButtonText}>-</Text>
-            </TouchableOpacity>
-            <Text style={styles.counterValue}>{exercise.restTime}</Text>
-            <TouchableOpacity 
-              style={styles.counterButton}
-              onPress={() => updateExerciseRestTime(exercise.id, 5)}
-            >
-              <Text style={styles.counterButtonText}>+</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        <View style={styles.controlGroup}>
-          <Text style={styles.controlLabel}>Tempo</Text>
-          <TouchableOpacity
-            style={styles.weightButton}
-            onPress={() => cycleExerciseTempo(exercise.id)}
-            accessibilityLabel="Changer le tempo cible"
-          >
-            <Text style={styles.weightButtonText}>{exercise.tempo ?? 'Libre'}</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </View>
-  );
+  const connected = device.status === 'connected';
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <TouchableOpacity 
-          style={styles.backButton}
-          onPress={() => router.back()}
-        >
-          <ArrowLeft size={24} color="#333" />
+        <TouchableOpacity style={styles.iconButton} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Retour">
+          <ArrowLeft size={20} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.title}>Créer une séance</Text>
-        <View style={styles.placeholderView} />
+        <Text style={styles.title}>Nouvelle séance</Text>
       </View>
 
-      <ScrollView style={styles.scrollView}>
-        <Animated.View entering={FadeInDown.delay(100).springify()}>
-          <View style={styles.formSection}>
-            <Text style={styles.sectionTitle}>Informations générales</Text>
-            
-            <View style={styles.inputContainer}>
-              <TextInput
-                style={styles.input}
-                placeholder="Nom de la séance"
-                placeholderTextColor="#AAAAAA"
-                value={workoutName}
-                onChangeText={setWorkoutName}
-              />
-            </View>
-            
-            <View style={styles.inputContainer}>
-              <TextInput
-                style={[styles.input, styles.textArea]}
-                placeholder="Description (optionnelle)"
-                placeholderTextColor="#AAAAAA"
-                value={workoutDescription}
-                onChangeText={setWorkoutDescription}
-                multiline
-                numberOfLines={3}
-                textAlignVertical="top"
-              />
-            </View>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {/* Nom et description */}
+        <View style={styles.field}>
+          <Text style={styles.label}>NOM DE LA SÉANCE</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="Ex. Haut du corps"
+            placeholderTextColor={colors.textMuted}
+            value={workoutName}
+            onChangeText={setWorkoutName}
+            accessibilityLabel="Nom de la séance"
+          />
+          <TextInput
+            style={[styles.input, styles.textArea]}
+            placeholder="Description (facultative)"
+            placeholderTextColor={colors.textMuted}
+            value={workoutDescription}
+            onChangeText={setWorkoutDescription}
+            multiline
+            textAlignVertical="top"
+            accessibilityLabel="Description"
+          />
+        </View>
 
-            <View style={styles.restBetweenExercisesContainer}>
-              <Text style={styles.restBetweenExercisesLabel}>Repos entre les exercices (sec)</Text>
-              <View style={styles.counterContainer}>
+        {/* Objectif */}
+        <View style={styles.field}>
+          <Text style={styles.label}>OBJECTIF</Text>
+          <View style={styles.goalGrid}>
+            {GOALS.map((g) => {
+              const on = g.value === goal.value;
+              return (
                 <TouchableOpacity
-                  style={styles.counterButton}
-                  onPress={() => setRestTimeBetweenExercises(Math.max(0, restTimeBetweenExercises - 15))}
+                  key={g.value}
+                  style={[styles.goal, on && styles.goalOn]}
+                  onPress={() => setGoalValue(g.value)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: on }}
                 >
-                  <Text style={styles.counterButtonText}>-</Text>
+                  <Text style={[styles.goalLabel, on && styles.goalLabelOn]}>{g.label}</Text>
+                  <Text style={[styles.goalSub, on && styles.goalSubOn]}>{g.sub}</Text>
                 </TouchableOpacity>
-                <Text style={styles.counterValue}>{restTimeBetweenExercises}</Text>
+              );
+            })}
+          </View>
+          <View style={styles.hint}>
+            <Info size={18} color={colors.primaryDark} style={{ marginTop: 1 }} />
+            <Text style={styles.hintText}>{goal.hint}</Text>
+          </View>
+          {exercises.length > 0 && differsFromGoal && (
+            <TouchableOpacity style={styles.applyButton} onPress={applyGoalToAll} accessibilityRole="button">
+              <Text style={styles.applyText}>Appliquer aux exercices : {goal.reps} reps, repos {clock(goal.rest)}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {/* Exercices */}
+        <View style={styles.rowBetween}>
+          <Text style={styles.label}>EXERCICES</Text>
+          {exercises.length > 0 && <Text style={styles.muted}>Touche pour régler</Text>}
+        </View>
+        <View style={{ gap: 8, marginTop: -8 }}>
+          {exercises.map((ex, i) => {
+            const open = openId === ex.id;
+            const rom = learned.get(normalizeExercise(ex.name));
+            return (
+              <View key={ex.id} style={[styles.exCard, open && styles.exCardOpen]}>
                 <TouchableOpacity
-                  style={styles.counterButton}
-                  onPress={() => setRestTimeBetweenExercises(restTimeBetweenExercises + 15)}
+                  style={styles.exHead}
+                  onPress={() => setOpenId(open ? null : ex.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: open }}
                 >
-                  <Text style={styles.counterButtonText}>+</Text>
+                  <View style={[styles.num, open && styles.numOn]}>
+                    <Text style={[styles.numText, open && styles.numTextOn]}>{i + 1}</Text>
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.exName}>{ex.name}</Text>
+                    <Text style={styles.exMeta}>
+                      {ex.sets} × {ex.reps} · {ex.weight ? `${fr(ex.weight)} kg` : 'poids du corps'} · repos {clock(ex.restTime)}
+                    </Text>
+                  </View>
+                  <ChevronDown size={18} color={colors.textSecondary} style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
                 </TouchableOpacity>
+
+                {open && (
+                  <View style={styles.exBody}>
+                    <View style={styles.steppers}>
+                      <Stepper label="SÉRIES" value={String(ex.sets)} onMinus={() => patch(ex.id, (e) => ({ sets: Math.max(1, e.sets - 1) }))} onPlus={() => patch(ex.id, (e) => ({ sets: e.sets + 1 }))} what="série" />
+                      <Stepper label="REPS" value={String(ex.reps)} onMinus={() => patch(ex.id, (e) => ({ reps: Math.max(1, e.reps - 1) }))} onPlus={() => patch(ex.id, (e) => ({ reps: e.reps + 1 }))} what="rep" />
+                      <Stepper
+                        label="KG"
+                        value={fr(ex.weight)}
+                        onValuePress={() => openWeightModal(ex)}
+                        onMinus={() => patch(ex.id, (e) => ({ weight: Math.max(0, e.weight - 2.5) }))}
+                        onPlus={() => patch(ex.id, (e) => ({ weight: e.weight + 2.5 }))}
+                        what="2,5 kg"
+                      />
+                    </View>
+
+                    <View style={styles.optionRow}>
+                      <Text style={styles.optionLabel}>Repos</Text>
+                      <View style={styles.inlineStepper}>
+                        <SmallButton label="−" a11y="15 secondes de repos en moins" onPress={() => patch(ex.id, (e) => ({ restTime: Math.max(0, e.restTime - 15) }))} />
+                        <Text style={styles.optionValue}>{clock(ex.restTime)}</Text>
+                        <SmallButton label="+" a11y="15 secondes de repos en plus" onPress={() => patch(ex.id, (e) => ({ restTime: e.restTime + 15 }))} />
+                      </View>
+                    </View>
+                    <TouchableOpacity style={styles.optionRow} onPress={() => cycleTempo(ex.id)} accessibilityRole="button" accessibilityLabel="Changer le tempo cible">
+                      <Text style={styles.optionLabel}>Tempo</Text>
+                      <Text style={styles.optionValue}>{ex.tempo ?? 'Libre'}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.optionRow}
+                      onPress={() => {
+                        setSelectedExerciseForTechnique(ex.id);
+                        setShowTechniqueModal(true);
+                      }}
+                      accessibilityRole="button"
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Zap size={15} color={colors.warning} />
+                        <Text style={styles.optionLabel}>Technique</Text>
+                      </View>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <Text style={styles.optionValue}>{techniqueName(ex)}</Text>
+                        <ChevronRight size={16} color={colors.textMuted} />
+                      </View>
+                    </TouchableOpacity>
+                    {ex.linkedExercises && ex.linkedExercises.length > 0 && (
+                      <Text style={styles.muted}>Exercices liés : {ex.linkedExercises.map((l) => l.name).join(', ')}</Text>
+                    )}
+
+                    <View style={styles.chips}>
+                      <View style={styles.chipSoft}><Text style={styles.chipText}>{goal.rir}</Text></View>
+                    </View>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.muted}>Amplitude apprise : {rom ? `${Math.round(rom * 100)} cm` : 'à apprendre (2 reps)'}</Text>
+                      <TouchableOpacity onPress={() => removeExercise(ex.id)} style={styles.removeButton} accessibilityRole="button" accessibilityLabel={`Retirer ${ex.name}`}>
+                        <Text style={styles.removeText}>Retirer</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )}
               </View>
-            </View>
+            );
+          })}
+        </View>
 
-            <View style={styles.switchContainer}>
-              <Text style={styles.switchLabel}>Rendre cette séance publique</Text>
-              <Switch
-                value={isPublic}
-                onValueChange={setIsPublic}
-                trackColor={{ false: '#D1D1D6', true: '#648564' }}
-                thumbColor="#fff"
-              />
+        <TouchableOpacity style={styles.addButton} onPress={() => setPickerOpen(true)} accessibilityRole="button">
+          <Plus size={18} color={colors.primaryDark} />
+          <Text style={styles.addText}>Ajouter un exercice</Text>
+        </TouchableOpacity>
+
+        {/* Boîtier : un plus, jamais obligatoire */}
+        <View style={styles.card}>
+          <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <View style={styles.cardIcon}><Bluetooth size={20} color={colors.primaryDark} /></View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitle}>{connected ? 'Boîtier MyRep connecté' : 'Boîtier MyRep (facultatif)'}</Text>
+              <Text style={styles.cardSub}>En plus du comptage : qualité de chaque série, fatigue et 1RM estimé, dans le récap.</Text>
             </View>
           </View>
-        </Animated.View>
+          {!connected && (
+            <TouchableOpacity style={styles.cardLink} onPress={() => router.push('/workout/connect-device')} accessibilityRole="button">
+              <Text style={styles.cardLinkText}>Connecter le boîtier</Text>
+            </TouchableOpacity>
+          )}
+        </View>
 
-        <Animated.View entering={FadeInDown.delay(200).springify()}>
-          <View style={styles.formSection}>
-            <Text style={styles.sectionTitle}>Catégorie</Text>
-            
-            <ScrollView 
-              horizontal 
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.categoriesContainer}
-            >
-              {categories.map((category, index) => (
-                <TouchableOpacity 
-                  key={index} 
-                  style={[
-                    styles.categoryButton,
-                    selectedCategory === category.name && { backgroundColor: category.color }
-                  ]}
-                  onPress={() => setSelectedCategory(category.name)}
-                >
-                  <Text 
-                    style={[
-                      styles.categoryButtonText,
-                      selectedCategory === category.name && { color: '#fff' }
-                    ]}
-                  >
-                    {category.name}
-                  </Text>
-                </TouchableOpacity>
+        {/* Coach */}
+        <TouchableOpacity style={styles.coach} onPress={() => router.push('/workout/ai-coach')} accessibilityRole="button">
+          <View style={styles.coachIcon}><Sparkles size={22} color="#C6DBC6" /></View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.coachTitle}>Créer avec le coach</Text>
+            <Text style={styles.coachSub}>Objectif, jours dispo, matériel : il construit la séance d’après tes dernières séances.</Text>
+          </View>
+        </TouchableOpacity>
+
+        {/* Récapitulatif */}
+        <View style={styles.card}>
+          <View style={styles.summaryRow}>
+            <Summary value={String(totalSets)} label="séries" />
+            <Summary value={`≈ ${exercises.length ? durationMin : 0} min`} label="durée" />
+            <Summary value={`${fr(volumeKg / 1000)} t`} label="volume prévu" />
+          </View>
+          {perMuscle.length > 0 && (
+            <View style={{ gap: 8 }}>
+              <Text style={styles.label}>SÉRIES PAR MUSCLE</Text>
+              {perMuscle.map((m) => (
+                <View key={m.name} style={styles.muscleRow}>
+                  <Text style={styles.muscleName}>{m.name}</Text>
+                  <View style={styles.bar}><View style={[styles.barFill, { width: `${Math.round(m.ratio * 100)}%` }]} /></View>
+                  <Text style={styles.muscleSets}>{m.sets}</Text>
+                </View>
               ))}
-            </ScrollView>
-          </View>
-        </Animated.View>
-
-        <Animated.View entering={FadeInDown.delay(300).springify()}>
-          <View style={styles.formSection}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Exercices</Text>
-              <Text style={styles.exerciseCount}>{exercises.length} exercices</Text>
+              <Text style={styles.muted}>Repère hypertrophie : environ 10 à 20 séries par muscle et par semaine.</Text>
             </View>
+          )}
+        </View>
 
-            {exercises.map(renderExerciseItem)}
-
-            <TouchableOpacity 
-              style={styles.addExerciseButton}
-              onPress={() => setShowExerciseModal(true)}
-            >
-              <Plus size={20} color="#fff" />
-              <Text style={styles.addExerciseButtonText}>Ajouter un exercice</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity 
-              style={styles.saveButton}
-              onPress={saveWorkout}
-              disabled={isSaving}
-            >
-              {isSaving ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text style={styles.saveButtonText}>Enregistrer la séance</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </Animated.View>
-      </ScrollView>
-
-      {/* Exercise Selection Modal */}
-      <Modal
-        visible={showExerciseModal}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowExerciseModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Choisir un groupe musculaire</Text>
-              <TouchableOpacity 
-                style={styles.modalCloseButton}
-                onPress={() => setShowExerciseModal(false)}
-              >
-                <X size={24} color="#333" />
-              </TouchableOpacity>
+        {/* Options */}
+        <View style={styles.card}>
+          <View style={styles.optionRow}>
+            <Text style={styles.optionLabel}>Repos entre les exercices</Text>
+            <View style={styles.inlineStepper}>
+              <SmallButton label="−" a11y="15 secondes en moins" onPress={() => setRestTimeBetweenExercises((r) => Math.max(0, r - 15))} />
+              <Text style={styles.optionValue}>{clock(restTimeBetweenExercises)}</Text>
+              <SmallButton label="+" a11y="15 secondes en plus" onPress={() => setRestTimeBetweenExercises((r) => r + 15)} />
             </View>
-            
-            <FlatList
-              data={muscleGroups}
-              keyExtractor={(item) => item.id}
-              renderItem={({ item }) => (
-                <TouchableOpacity 
-                  style={styles.muscleGroupItem}
-                  onPress={() => {
-                    setSelectedMuscleGroup(item.id);
-                    setShowExerciseModal(false);
-                    setShowExerciseListModal(true);
-                  }}
-                >
-                  <Text style={styles.muscleGroupName}>{item.name}</Text>
-                  <ChevronRight size={20} color="#8E8E93" />
-                </TouchableOpacity>
-              )}
-            />
           </View>
         </View>
-      </Modal>
+      </ScrollView>
 
-      {/* Exercise List Modal */}
-      <Modal
-        visible={showExerciseListModal}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowExerciseListModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
-            <View style={styles.modalHeader}>
-              <TouchableOpacity 
-                style={styles.modalBackButton}
-                onPress={() => {
-                  setShowExerciseListModal(false);
-                  setShowExerciseModal(true);
-                }}
-              >
-                <ArrowLeft size={24} color="#333" />
-              </TouchableOpacity>
-              <Text style={styles.modalTitle}>
-                {muscleGroups.find(g => g.id === selectedMuscleGroup)?.name}
-              </Text>
-              <TouchableOpacity 
-                style={styles.modalCloseButton}
-                onPress={() => setShowExerciseListModal(false)}
-              >
-                <X size={24} color="#333" />
+      {/* Barre d'action */}
+      <View style={styles.bottomBar}>
+        <TouchableOpacity style={styles.secondary} onPress={() => saveWorkout(false)} disabled={isSaving} accessibilityRole="button">
+          <Text style={styles.secondaryText}>Enregistrer</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.primary} onPress={() => saveWorkout(true)} disabled={isSaving} accessibilityRole="button">
+          {isSaving ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.primaryText}>Enregistrer et démarrer</Text>}
+        </TouchableOpacity>
+      </View>
+
+      {/* Bibliothèque d'exercices */}
+      <Modal visible={pickerOpen} transparent animationType="slide" onRequestClose={() => setPickerOpen(false)}>
+        <View style={styles.sheetOverlay}>
+          <TouchableOpacity style={{ flex: 1 }} onPress={() => setPickerOpen(false)} accessibilityLabel="Fermer" />
+          <View style={styles.sheet}>
+            <View style={styles.grabber} />
+            <View style={styles.rowBetween}>
+              <Text style={styles.sheetTitle}>Ajouter un exercice</Text>
+              <TouchableOpacity style={styles.iconButton} onPress={() => setPickerOpen(false)} accessibilityRole="button" accessibilityLabel="Fermer">
+                <X size={18} color={colors.text} />
               </TouchableOpacity>
             </View>
-
-            <View style={styles.searchContainer}>
-              <Search size={20} color="#8E8E93" style={styles.searchIcon} />
+            <View style={styles.search}>
+              <Search size={18} color={colors.textSecondary} />
               <TextInput
                 style={styles.searchInput}
                 placeholder="Rechercher un exercice"
+                placeholderTextColor={colors.textMuted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
-                placeholderTextColor="#8E8E93"
+                accessibilityLabel="Rechercher un exercice"
               />
             </View>
-
-            <FlatList
-              data={getExercisesByCategory(selectedMuscleGroup)}
-              keyExtractor={(item) => item.id}
-              renderItem={({ item }) => (
-                <TouchableOpacity 
-                  style={styles.exerciseItem}
-                  onPress={() => {
-                    addExercise(item);
-                    setShowExerciseListModal(false);
-                  }}
-                >
-                  <Text style={styles.exerciseItemName}>{item.name}</Text>
-                  <Plus size={20} color="#648564" />
-                </TouchableOpacity>
-              )}
-            />
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+              {[{ id: null as string | null, name: 'Tous' }, ...MUSCLE_GROUPS].map((m) => {
+                const on = pickerMuscle === m.id;
+                return (
+                  <TouchableOpacity key={m.name} style={[styles.filter, on && styles.filterOn]} onPress={() => setPickerMuscle(m.id)} accessibilityRole="button" accessibilityState={{ selected: on }}>
+                    <Text style={[styles.filterText, on && styles.filterTextOn]}>{m.name}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+            <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ gap: 8, paddingBottom: 8 }} keyboardShouldPersistTaps="handled">
+              {library.map((item) => {
+                const added = exercises.some((ex) => ex.name === item.name);
+                const rom = learned.get(normalizeExercise(item.name));
+                return (
+                  <View key={item.id} style={styles.libRow}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={styles.exName}>{item.name}</Text>
+                      <Text style={styles.exMeta}>{muscleName(item.category)} · {rom ? `amplitude apprise ${Math.round(rom * 100)} cm` : 'amplitude à apprendre'}</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[styles.libAdd, added && styles.libAdded]}
+                      onPress={() => addExercise(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={added ? `Ajouter encore ${item.name}` : `Ajouter ${item.name}`}
+                    >
+                      {added ? <Check size={18} color={colors.primaryDark} /> : <Plus size={18} color="#fff" />}
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+              {library.length === 0 && <Text style={styles.muted}>Aucun exercice ne correspond.</Text>}
+            </ScrollView>
           </View>
         </View>
       </Modal>
 
-      {/* Weight Input Modal */}
-      <Modal
-        visible={showWeightModal}
-        transparent={true}
-        animationType="fade"
-        onRequestClose={() => setShowWeightModal(false)}
-      >
-        <TouchableOpacity
-          style={styles.modalOverlay}
-          activeOpacity={1}
-          onPress={() => setShowWeightModal(false)}
-        >
-          <View
-            style={styles.weightModalContainer}
-            onStartShouldSetResponder={() => true}
-            onTouchEnd={(e) => e.stopPropagation()}
-          >
-            <Text style={styles.weightModalTitle}>Modifier le poids</Text>
-
-            <TextInput
-              style={styles.weightModalInput}
-              value={weightInput}
-              onChangeText={setWeightInput}
-              keyboardType="numeric"
-              autoFocus
-              selectTextOnFocus
-            />
-
-            <View style={styles.weightModalButtons}>
-              <TouchableOpacity
-                style={[styles.weightModalButton, styles.weightModalCancelButton]}
-                onPress={() => setShowWeightModal(false)}
-              >
-                <Text style={[styles.weightModalButtonText, styles.weightModalCancelText]}>
-                  Annuler
-                </Text>
+      {/* Poids exact */}
+      <Modal visible={showWeightModal} transparent animationType="fade" onRequestClose={() => setShowWeightModal(false)}>
+        <View style={styles.centerOverlay}>
+          <View style={styles.weightModal}>
+            <Text style={styles.sheetTitle}>Charge (kg)</Text>
+            <TextInput style={styles.weightInput} value={weightInput} onChangeText={setWeightInput} keyboardType="decimal-pad" autoFocus selectTextOnFocus accessibilityLabel="Charge en kilos" />
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <TouchableOpacity style={styles.secondary} onPress={() => setShowWeightModal(false)} accessibilityRole="button">
+                <Text style={styles.secondaryText}>Annuler</Text>
               </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.weightModalButton, styles.weightModalConfirmButton]}
-                onPress={handleWeightConfirm}
-              >
-                <Text style={[styles.weightModalButtonText, styles.weightModalConfirmText]}>
-                  Confirmer
-                </Text>
+              <TouchableOpacity style={styles.primary} onPress={handleWeightConfirm} accessibilityRole="button">
+                <Text style={styles.primaryText}>Valider</Text>
               </TouchableOpacity>
             </View>
           </View>
-        </TouchableOpacity>
+        </View>
       </Modal>
 
-      {/* Technique Selection Modal */}
-      <Modal
-        visible={showTechniqueModal}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowTechniqueModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContainer}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Choisir une technique</Text>
-              <TouchableOpacity
-                style={styles.modalCloseButton}
-                onPress={() => setShowTechniqueModal(false)}
-              >
-                <X size={24} color="#333" />
+      {/* Techniques */}
+      <Modal visible={showTechniqueModal} transparent animationType="slide" onRequestClose={() => setShowTechniqueModal(false)}>
+        <View style={styles.sheetOverlay}>
+          <TouchableOpacity style={{ flex: 1 }} onPress={() => setShowTechniqueModal(false)} accessibilityLabel="Fermer" />
+          <View style={styles.sheet}>
+            <View style={styles.grabber} />
+            <View style={styles.rowBetween}>
+              <Text style={styles.sheetTitle}>Choisir une technique</Text>
+              <TouchableOpacity style={styles.iconButton} onPress={() => setShowTechniqueModal(false)} accessibilityRole="button" accessibilityLabel="Fermer">
+                <X size={18} color={colors.text} />
               </TouchableOpacity>
             </View>
-
-            <ScrollView style={styles.techniqueList}>
+            <ScrollView style={{ maxHeight: 460 }} contentContainerStyle={{ gap: 8 }}>
               {trainingTechniques.map((technique) => (
-                <TouchableOpacity
-                  key={technique.id}
-                  style={styles.techniqueItem}
-                  onPress={() => handleTechniqueSelection(technique.type)}
-                >
-                  <View style={[styles.techniqueBadge, { backgroundColor: technique.color }]}>
-                    <Zap size={16} color="#fff" />
-                  </View>
-                  <View style={styles.techniqueItemContent}>
-                    <Text style={styles.techniqueItemName}>{technique.name}</Text>
-                    <Text style={styles.techniqueItemDescription}>{technique.description}</Text>
+                <TouchableOpacity key={technique.id} style={styles.libRow} onPress={() => handleTechniqueSelection(technique.type)} accessibilityRole="button">
+                  <View style={[styles.techBadge, { backgroundColor: technique.color }]}><Zap size={16} color="#fff" /></View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.exName}>{technique.name}</Text>
+                    <Text style={styles.exMeta}>{technique.description}</Text>
                   </View>
                 </TouchableOpacity>
               ))}
@@ -674,13 +518,12 @@ export default function CreateWorkoutScreen() {
         </View>
       </Modal>
 
-      {/* Technique Configuration Modal */}
-      {selectedExerciseForTechnique && (
+      {selectedExerciseForTechnique && exercises.some((ex) => ex.id === selectedExerciseForTechnique) && (
         <TechniqueConfigModal
           visible={showTechniqueConfigModal}
           techniqueType={configTechniqueType}
-          currentParams={exercises.find(ex => ex.id === selectedExerciseForTechnique)?.techniqueParams}
-          currentExercise={exercises.find(ex => ex.id === selectedExerciseForTechnique)!}
+          currentParams={exercises.find((ex) => ex.id === selectedExerciseForTechnique)?.techniqueParams}
+          currentExercise={exercises.find((ex) => ex.id === selectedExerciseForTechnique)!}
           onSave={handleTechniqueConfigSave}
           onClose={() => setShowTechniqueConfigModal(false)}
         />
@@ -689,424 +532,139 @@ export default function CreateWorkoutScreen() {
   );
 }
 
+function Stepper({ label, value, onMinus, onPlus, onValuePress, what }: {
+  label: string; value: string; onMinus: () => void; onPlus: () => void; onValuePress?: () => void; what: string;
+}) {
+  return (
+    <View style={styles.stepper}>
+      <Text style={styles.stepLabel}>{label}</Text>
+      {onValuePress ? (
+        <TouchableOpacity onPress={onValuePress} accessibilityRole="button" accessibilityLabel={`Saisir la valeur : ${value}`}>
+          <Text style={[styles.stepValue, styles.stepValueEditable]}>{value}</Text>
+        </TouchableOpacity>
+      ) : (
+        <Text style={styles.stepValue}>{value}</Text>
+      )}
+      <View style={{ flexDirection: 'row', gap: 4 }}>
+        <TouchableOpacity style={styles.stepMinus} onPress={onMinus} accessibilityRole="button" accessibilityLabel={`${what} de moins`}>
+          <Text style={styles.stepMinusText}>−</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.stepPlus} onPress={onPlus} accessibilityRole="button" accessibilityLabel={`${what} de plus`}>
+          <Text style={styles.stepPlusText}>+</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+function SmallButton({ label, onPress, a11y }: { label: string; onPress: () => void; a11y: string }) {
+  return (
+    <TouchableOpacity style={styles.smallButton} onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y}>
+      <Text style={styles.stepMinusText}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function Summary({ value, label }: { value: string; label: string }) {
+  return (
+    <View style={{ flex: 1, gap: 2 }}>
+      <Text style={styles.summaryValue}>{value}</Text>
+      <Text style={styles.muted}>{label}</Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    paddingBottom: 15,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  title: {
-    fontFamily: 'Ibrand',
-    fontSize: 20,
-    color: '#333',
-  },
-  placeholderView: {
-    width: 40,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  formSection: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    marginHorizontal: 20,
-    marginVertical: 10,
-    padding: 15,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  sectionTitle: {
-    fontFamily: 'Ibrand',
-    fontSize: 18,
-    color: '#333',
-    marginBottom: 15,
-  },
-  inputContainer: {
-    backgroundColor: '#f9f9f9',
-    borderRadius: 8,
-    marginBottom: 15,
-    padding: 12,
-  },
-  input: {
-    fontSize: 16,
-    color: '#333',
-  },
-  textArea: {
-    height: 80,
-    textAlignVertical: 'top',
-  },
-  restBetweenExercisesContainer: {
-    marginBottom: 15,
-  },
-  restBetweenExercisesLabel: {
-    fontSize: 16,
-    color: '#333',
-    marginBottom: 10,
-  },
-  switchContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 5,
-  },
-  switchLabel: {
-    fontSize: 16,
-    color: '#333',
-  },
-  categoriesContainer: {
-    paddingVertical: 5,
-  },
-  categoryButton: {
-    paddingHorizontal: 15,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-    marginRight: 10,
-  },
-  categoryButtonText: {
-    fontSize: 14,
-    color: '#333',
-    fontWeight: '500',
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 15,
-  },
-  exerciseCount: {
-    fontSize: 14,
-    color: '#666',
-  },
-  exerciseCard: {
-    backgroundColor: '#f9f9f9',
-    borderRadius: 8,
-    padding: 15,
-    marginBottom: 15,
-  },
-  exerciseHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 15,
-  },
-  exerciseName: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333',
-  },
-  removeButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 59, 48, 0.1)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  exerciseControls: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-  },
-  controlGroup: {
-    width: '48%',
-    marginBottom: 15,
-  },
-  controlLabel: {
-    fontSize: 14,
-    color: '#666',
-    marginBottom: 8,
-  },
-  counterContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#fff',
-    borderRadius: 8,
-    padding: 8,
-  },
-  counterButton: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: '#f0f0f0',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  counterButtonText: {
-    fontSize: 18,
-    color: '#333',
-    fontWeight: '600',
-  },
-  counterValue: {
-    fontSize: 16,
-    color: '#333',
-    fontWeight: '600',
-    minWidth: 30,
-    textAlign: 'center',
-  },
-  weightButton: {
-    backgroundColor: '#fff',
-    borderRadius: 8,
-    padding: 12,
-    alignItems: 'center',
-  },
-  weightButtonText: {
-    fontSize: 16,
-    color: '#333',
-    fontWeight: '600',
-  },
-  addExerciseButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#648564',
-    borderRadius: 8,
-    paddingVertical: 12,
-    marginTop: 15,
-  },
-  addExerciseButtonText: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#fff',
-    marginLeft: 8,
-  },
-  saveButton: {
-    backgroundColor: '#5AC8FA',
-    borderRadius: 8,
-    paddingVertical: 15,
-    alignItems: 'center',
-    marginTop: 20,
-  },
-  saveButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#fff',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'flex-end',
-  },
-  modalContainer: {
-    backgroundColor: '#fff',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    height: '80%',
-    padding: 20,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  modalTitle: {
-    fontFamily: 'Ibrand',
-    fontSize: 20,
-    color: '#333',
-    flex: 1,
-    textAlign: 'center',
-  },
-  modalCloseButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalBackButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: '#f0f0f0',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  searchContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#f0f0f0',
-    borderRadius: 10,
-    paddingHorizontal: 15,
-    marginBottom: 20,
-    height: 50,
-  },
-  searchIcon: {
-    marginRight: 10,
-  },
-  searchInput: {
-    flex: 1,
-    height: '100%',
-    fontSize: 16,
-    color: '#333',
-  },
-  muscleGroupItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-  },
-  muscleGroupName: {
-    fontSize: 16,
-    color: '#333',
-  },
-  exerciseItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-  },
-  exerciseItemName: {
-    fontSize: 16,
-    color: '#333',
-  },
-  weightModalContainer: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 20,
-    margin: 20,
-  },
-  weightModalTitle: {
-    fontFamily: 'Ibrand',
-    fontSize: 18,
-    color: '#333',
-    marginBottom: 20,
-    textAlign: 'center',
-  },
-  weightModalInput: {
-    backgroundColor: '#f0f0f0',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 16,
-    textAlign: 'center',
-    marginBottom: 20,
-  },
-  weightModalButtons: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  weightModalButton: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  weightModalButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  weightModalCancelButton: {
-    backgroundColor: '#f0f0f0',
-    marginRight: 10,
-  },
-  weightModalCancelText: {
-    color: '#333',
-  },
-  weightModalConfirmButton: {
-    backgroundColor: '#648564',
-  },
-  weightModalConfirmText: {
-    color: '#fff',
-  },
-  techniqueSelector: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: '#fff',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 15,
-  },
-  techniqueSelectorLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  techniqueSelectorLabel: {
-    fontSize: 14,
-    color: '#666',
-  },
-  techniqueSelectorValue: {
-    fontSize: 14,
-    color: '#333',
-    fontWeight: '600',
-  },
-  techniqueList: {
-    flex: 1,
-  },
-  techniqueItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
-  },
-  techniqueBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 15,
-  },
-  techniqueItemContent: {
-    flex: 1,
-  },
-  techniqueItemName: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 4,
-  },
-  techniqueItemDescription: {
-    fontSize: 13,
-    color: '#666',
-    lineHeight: 18,
-  },
-  linkedExercisesContainer: {
-    backgroundColor: '#FFF9E6',
-    borderRadius: 8,
-    padding: 12,
-    marginBottom: 15,
-  },
-  linkedExercisesTitle: {
-    fontFamily: 'Ibrand',
-    fontSize: 13,
-    color: '#FF9500',
-    marginBottom: 8,
-  },
-  linkedExerciseItem: {
-    paddingVertical: 4,
-  },
-  linkedExerciseText: {
-    fontSize: 14,
-    color: '#333',
-  },
+  container: { flex: 1, backgroundColor: colors.background },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingTop: 8, paddingBottom: 8 },
+  iconButton: { width: 44, height: 44, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  title: { flex: 1, fontFamily: fonts.title, fontSize: 28, color: colors.text },
+  content: { padding: 20, paddingBottom: 130, gap: 16 },
+  field: { gap: 8 },
+  label: { fontFamily: fonts.bold, fontSize: 12, letterSpacing: 1, color: colors.primaryDark },
+  muted: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, color: colors.textSecondary },
+  input: { minHeight: 52, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, paddingHorizontal: 16, fontFamily: fonts.semibold, fontSize: 16, color: colors.text },
+  textArea: { minHeight: 72, paddingTop: 14, fontFamily: fonts.regular, fontSize: 14 },
+  goalGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  goal: { width: '48.5%', minHeight: 60, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, paddingHorizontal: 14, paddingVertical: 10, justifyContent: 'center', gap: 2 },
+  goalOn: { backgroundColor: colors.primaryDeep, borderColor: colors.primaryDeep },
+  goalLabel: { fontFamily: fonts.bold, fontSize: 15, color: colors.text },
+  goalLabelOn: { color: '#fff' },
+  goalSub: { fontFamily: fonts.medium, fontSize: 12, color: colors.textSecondary },
+  goalSubOn: { color: '#C6DBC6' },
+  hint: { flexDirection: 'row', gap: 8, alignItems: 'flex-start', padding: 12, borderRadius: 12, backgroundColor: colors.primaryTint },
+  hintText: { flex: 1, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: '#2F4A2F' },
+  applyButton: { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: '#C6DBC6', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  applyText: { fontFamily: fonts.semibold, fontSize: 13, color: colors.primaryDark, textAlign: 'center' },
+  rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  exCard: { borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.surface, overflow: 'hidden' },
+  exCardOpen: { borderColor: colors.sage[0] },
+  exHead: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  num: { width: 32, height: 32, borderRadius: 10, backgroundColor: '#E8ECE8', alignItems: 'center', justifyContent: 'center' },
+  numOn: { backgroundColor: colors.primaryDeep },
+  numText: { fontFamily: fonts.bold, fontSize: 13, color: colors.primaryDark },
+  numTextOn: { color: '#fff' },
+  exName: { fontFamily: fonts.bold, fontSize: 15, color: colors.text },
+  exMeta: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, color: colors.textSecondary, marginTop: 2 },
+  exBody: { paddingHorizontal: 14, paddingBottom: 14, gap: 10 },
+  steppers: { flexDirection: 'row', gap: 6 },
+  stepper: { flex: 1, borderRadius: 12, backgroundColor: colors.background, paddingVertical: 8, paddingHorizontal: 4, alignItems: 'center', gap: 6 },
+  stepLabel: { fontFamily: fonts.bold, fontSize: 11, letterSpacing: 0.5, color: colors.primaryDark },
+  stepValue: { fontFamily: fonts.bold, fontSize: 20, color: colors.text },
+  stepValueEditable: { textDecorationLine: 'underline', textDecorationColor: colors.sage[0] },
+  stepMinus: { width: 44, height: 44, borderRadius: 10, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  stepPlus: { width: 44, height: 44, borderRadius: 10, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  stepMinusText: { fontFamily: fonts.bold, fontSize: 20, color: colors.primaryDeep },
+  stepPlusText: { fontFamily: fonts.bold, fontSize: 20, color: '#fff' },
+  optionRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  optionLabel: { fontFamily: fonts.semibold, fontSize: 14, color: colors.text, flexShrink: 1 },
+  optionValue: { fontFamily: fonts.bold, fontSize: 14, color: colors.primaryDeep, minWidth: 44, textAlign: 'center' },
+  inlineStepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  smallButton: { width: 44, height: 44, borderRadius: 10, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chipSoft: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 999, backgroundColor: colors.primaryTint },
+  chipText: { fontFamily: fonts.bold, fontSize: 12, color: '#2F4A2F' },
+  removeButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  removeText: { fontFamily: fonts.bold, fontSize: 13, color: '#9A3412' },
+  addButton: { height: 52, borderRadius: 14, borderWidth: 2, borderStyle: 'dashed', borderColor: colors.sage[0], flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  addText: { fontFamily: fonts.bold, fontSize: 15, color: '#2F4A2F' },
+  card: { borderRadius: 20, backgroundColor: colors.surface, padding: 16, gap: 12 },
+  cardIcon: { width: 44, height: 44, borderRadius: 12, backgroundColor: colors.primaryTint, alignItems: 'center', justifyContent: 'center' },
+  cardTitle: { fontFamily: fonts.bold, fontSize: 15, color: colors.text },
+  cardSub: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 17, color: colors.textSecondary, marginTop: 2 },
+  cardLink: { minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: '#C6DBC6', alignItems: 'center', justifyContent: 'center' },
+  cardLinkText: { fontFamily: fonts.semibold, fontSize: 14, color: colors.primaryDark },
+  coach: { borderRadius: 20, backgroundColor: colors.primaryDeep, padding: 16, flexDirection: 'row', gap: 14, alignItems: 'center' },
+  coachIcon: { width: 48, height: 48, borderRadius: 14, backgroundColor: 'rgba(139,173,139,0.2)', alignItems: 'center', justifyContent: 'center' },
+  coachTitle: { fontFamily: fonts.bold, fontSize: 16, color: '#fff' },
+  coachSub: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 18, color: '#C6DBC6', marginTop: 2 },
+  summaryRow: { flexDirection: 'row', gap: 8 },
+  summaryValue: { fontFamily: fonts.bold, fontSize: 20, color: colors.primaryDeep },
+  muscleRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  muscleName: { width: 86, fontFamily: fonts.semibold, fontSize: 13, color: colors.text },
+  bar: { flex: 1, height: 8, borderRadius: 4, backgroundColor: '#E8ECE8', overflow: 'hidden' },
+  barFill: { height: 8, borderRadius: 4, backgroundColor: colors.primary },
+  muscleSets: { width: 24, textAlign: 'right', fontFamily: fonts.bold, fontSize: 13, color: colors.primaryDeep },
+  bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 28, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.borderStrong },
+  secondary: { flex: 1, height: 52, borderRadius: 14, borderWidth: 1, borderColor: '#C6DBC6', alignItems: 'center', justifyContent: 'center' },
+  secondaryText: { fontFamily: fonts.bold, fontSize: 15, color: colors.primaryDeep },
+  primary: { flex: 1.4, height: 52, borderRadius: 14, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  primaryText: { fontFamily: fonts.bold, fontSize: 15, color: '#fff' },
+  sheetOverlay: { flex: 1, backgroundColor: 'rgba(25,45,25,0.45)' },
+  sheet: { backgroundColor: colors.background, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 28, gap: 12 },
+  grabber: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: '#C6CCC6' },
+  sheetTitle: { fontFamily: fonts.title, fontSize: 24, color: colors.text },
+  search: { height: 48, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 },
+  searchInput: { flex: 1, fontFamily: fonts.regular, fontSize: 15, color: colors.text },
+  filter: { minHeight: 40, paddingHorizontal: 14, borderRadius: 999, backgroundColor: colors.surface, justifyContent: 'center' },
+  filterOn: { backgroundColor: colors.primaryDeep },
+  filterText: { fontFamily: fonts.bold, fontSize: 13, color: '#2F4A2F' },
+  filterTextOn: { color: '#fff' },
+  libRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingLeft: 14, paddingRight: 10, borderRadius: 16, backgroundColor: colors.surface },
+  libAdd: { width: 44, height: 44, borderRadius: 12, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  libAdded: { backgroundColor: '#E8ECE8' },
+  techBadge: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  centerOverlay: { flex: 1, backgroundColor: 'rgba(25,45,25,0.45)', alignItems: 'center', justifyContent: 'center', padding: 24 },
+  weightModal: { width: '100%', maxWidth: 360, borderRadius: 20, backgroundColor: colors.background, padding: 20, gap: 14 },
+  weightInput: { height: 56, borderRadius: 14, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface, paddingHorizontal: 16, fontFamily: fonts.bold, fontSize: 22, color: colors.text, textAlign: 'center' },
 });
