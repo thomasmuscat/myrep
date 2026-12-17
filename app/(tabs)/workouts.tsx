@@ -21,7 +21,8 @@ import {
   type WorkoutWithExercises,
 } from '@/components/WorkoutStorage';
 import { programProgress, type ProgramProgress } from '@/components/programPlan';
-import { estimateOneRm, normalizeExercise, velocityPoints } from '@/components/velocityProfile';
+import { normalizeExercise } from '@/components/velocityProfile';
+import { combinedOneRm } from '@/components/strength/oneRm';
 import { DeviceManager } from '@/components/device/DeviceManager';
 import { WorkoutRow } from '@/components/home/HomeInsights';
 import { Card, HeroCard, IconButton, Screen, ScreenTitle, Segmented, ui } from '@/components/ui/kit';
@@ -71,7 +72,6 @@ export default function WorkoutsScreen() {
   );
 
   const exercises = useMemo(() => {
-    const points = velocityPoints(history);
     const learned = new Map(DeviceManager.learnedAmplitudes().map((a) => [normalizeExercise(a.exercise), a.romM]));
     const names = new Map<string, string>();
     for (const w of workouts) for (const e of w.exercises ?? []) names.set(normalizeExercise(e.name), e.name);
@@ -83,7 +83,7 @@ export default function WorkoutsScreen() {
           key,
           name,
           romM: learned.get(key) ?? null,
-          oneRm: estimateOneRm(points, name)?.kg ?? null,
+          oneRm: combinedOneRm(history, name)?.kg ?? null,
           lastWeight: lastSet?.weight ?? null,
         };
       })

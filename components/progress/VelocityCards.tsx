@@ -1,7 +1,8 @@
 /**
  * Cartes « vitesse » de la refonte, calculées à partir de l'historique du boîtier :
  * - StrengthCard (écran Stats) : vitesse à charge égale, semaine après semaine ;
- * - OneRmCard (écran MPI) : profil charge-vitesse et 1RM estimé sans test de max.
+ * - OneRmCard (écran MPI) : 1RM estimé en reliant la vitesse (profil charge-vitesse) et les reps
+ *   faites à l'échec ou près de l'échec (voir strength/oneRm.ts).
  * Sans assez de mesures, chaque carte explique ce qu'il faut pour l'activer.
  */
 import { useMemo, useState } from 'react';
@@ -16,7 +17,9 @@ import {
   strengthTrend,
   velocityPoints,
   type VelocityPoint,
+  normalizeExercise,
 } from '../velocityProfile';
+import { combinedOneRm, describeSet } from '../strength/oneRm';
 
 /** Largeur des graphiques : s'adapte aux petits téléphones. */
 const useChartWidth = () => Math.max(240, Math.min(320, useWindowDimensions().width - 90));
@@ -123,37 +126,96 @@ export function StrengthCard({ history }: { history: WorkoutHistory[] }) {
 }
 
 export function OneRmCard({ history }: { history: WorkoutHistory[] }) {
-  const { points, names, selected, setPicked } = useExercises(history);
+  const points = useMemo(() => velocityPoints(history), [history]);
+  // Exercices avec des mesures du boîtier OU des séries notées « à l'échec ».
+  const names = useMemo(() => {
+    const list = measuredExercises(points);
+    const seen = new Set(list.map(normalizeExercise));
+    for (const h of history) for (const ex of h.exercises ?? []) {
+      if (!seen.has(normalizeExercise(ex.name)) && (ex.performed_sets ?? []).some((s) => s.toFailure)) {
+        seen.add(normalizeExercise(ex.name));
+        list.push(ex.name);
+      }
+    }
+    return list;
+  }, [points, history]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const selected = picked && names.includes(picked) ? picked : names[0] ?? '';
   const result = useMemo(() => {
     if (!selected) return null;
     const profile = loadVelocityProfile(points, selected);
     const est = estimateOneRm(points, selected);
-    return profile && est ? { profile, est } : null;
-  }, [points, selected]);
+    return { chart: profile && est ? { profile, est } : null, combined: combinedOneRm(history, selected) };
+  }, [points, history, selected]);
 
   if (!names.length) {
     return (
       <Empty
         title="1RM estimé, sans test de max"
-        text="Chaque série mesurée par le boîtier donne une charge et une vitesse. Avec des séries à des charges différentes, MyRep calcule ton max sans que tu le tentes."
+        text="Deux façons de l’obtenir, qui se complètent : des séries mesurées par le boîtier à des charges différentes (la vitesse), et des séries menées à l’échec ou près de l’échec (les reps). Coche « Série menée à l’échec » pendant ta séance."
       />
     );
   }
 
+  const c = result?.combined ?? null;
+  const kg = (v: number) => `${fmt(v, v % 1 ? 1 : 0)} kg`;
   return (
     <View style={styles.card}>
       <Text style={styles.title}>1RM estimé, sans test de max</Text>
       <Text style={styles.sub}>
-        Plus c’est lourd, plus la barre monte lentement. La droite prolongée jusqu’à la vitesse d’une rep maximale donne ton 1RM.
+        MyRep relie ta vitesse de montée et les reps que tu fais à l’échec. Plus une source est sûre, plus elle compte.
       </Text>
       <ExerciseChips names={names} selected={selected} onSelect={setPicked} />
-      {result ? <ProfileChart points={points} result={result} /> : (
+      {c ? (
+        <>
+          <View style={styles.result}>
+            <View>
+              <Text style={styles.resultLabel}>1RM estimé</Text>
+              <Text style={styles.resultValue}>{kg(c.kg)}</Text>
+            </View>
+            <Text style={styles.resultSide}>
+              {c.method === 'combiné' ? 'vitesse + reps' : c.method === 'vitesse' ? 'par la vitesse' : 'par les reps'}
+              {'\n'}précision ± {kg(c.errorKg)}
+            </Text>
+          </View>
+          <View style={styles.sources}>
+            <SourceRow
+              label="Par la vitesse"
+              value={c.velocity ? kg(c.velocity.kg) : '—'}
+              detail={c.velocity ? `${c.velocity.sets} séries mesurées à des charges différentes` : 'Au moins 3 séries mesurées, avec des charges qui varient d’au moins 10 %'}
+            />
+            <SourceRow
+              label="Par les reps"
+              value={c.reps ? kg(c.reps.kg) : '—'}
+              detail={c.reps ? `${describeSet(c.reps.best)}${c.reps.sets > 1 ? ` · ${c.reps.sets} séries` : ''}` : 'Une série à l’échec (cochée) ou proche de l’échec (vue par le boîtier), 15 reps au plus'}
+            />
+          </View>
+          {c.insight && (
+            <View style={styles.note}>
+              <Text style={styles.noteText}>{c.insight}</Text>
+            </View>
+          )}
+        </>
+      ) : (
         <View style={styles.note}>
           <Text style={styles.noteText}>
-            Pas encore assez de charges différentes pour cet exercice : fais au moins 3 séries mesurées avec des charges qui varient d’au moins 10 %.
+            Pas encore assez d’informations pour cet exercice : fais 3 séries mesurées avec des charges qui varient d’au moins 10 %, ou une série menée à l’échec.
           </Text>
         </View>
       )}
+      {result?.chart && <ProfileChart points={points} result={result.chart} />}
+    </View>
+  );
+}
+
+function SourceRow({ label, value, detail }: { label: string; value: string; detail: string }) {
+  return (
+    <View style={styles.sourceRow}>
+      <View style={styles.flex}>
+        <Text style={styles.sourceLabel}>{label}</Text>
+        <Text style={styles.sourceDetail}>{detail}</Text>
+      </View>
+      <Text style={styles.sourceValue}>{value}</Text>
     </View>
   );
 }
@@ -188,13 +250,7 @@ function ProfileChart({
         {profile.points.map((p, i) => <Circle key={i} cx={X(p.loadKg)} cy={Y(p.velocity)} r={4.5} fill={colors.sage[0]} />)}
         <Circle cx={X(est.kg)} cy={Y(est.minimalVelocity)} r={7} fill={colors.primaryDeep} />
       </Svg>
-      <View style={styles.result}>
-        <View>
-          <Text style={styles.resultLabel}>1RM estimé</Text>
-          <Text style={styles.resultValue}>{fmt(est.kg, est.kg % 1 ? 1 : 0)} kg</Text>
-        </View>
-        <Text style={styles.resultSide}>{est.sets} séries mesurées{'\n'}précision ± {fmt(est.errorKg, est.errorKg % 1 ? 1 : 0)} kg</Text>
-      </View>
+      <Text style={styles.axis}>Profil charge-vitesse : chaque point est une série mesurée ; le rond foncé, le 1RM par la vitesse.</Text>
     </>
   );
 }
@@ -214,6 +270,11 @@ const styles = StyleSheet.create({
   chipTextOn: { color: '#fff' },
   note: { padding: 12, borderRadius: 12, backgroundColor: colors.primaryTint },
   noteText: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: colors.text },
+  sources: { gap: 8 },
+  sourceRow: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 14, backgroundColor: '#F5F5F5' },
+  sourceLabel: { fontFamily: fonts.bold, fontSize: 13, color: colors.text },
+  sourceDetail: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 16, color: colors.textSecondary, marginTop: 2 },
+  sourceValue: { fontFamily: fonts.bold, fontSize: 17, color: colors.primaryDark },
   result: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 12, borderRadius: 14, backgroundColor: colors.primaryTint },
   resultLabel: { fontFamily: fonts.bold, fontSize: 12, color: colors.primaryDark },
   resultValue: { fontFamily: fonts.bold, fontSize: 26, color: colors.text },

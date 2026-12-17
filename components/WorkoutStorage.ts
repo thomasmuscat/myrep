@@ -74,6 +74,8 @@ export interface PerformedSet {
   reps: number;
   weight: number;
   completedAt: string;
+  /** Série menée à l'échec, notée par l'utilisateur (sert au 1RM estimé par les reps). */
+  toFailure?: boolean;
   /** Mesures du boîtier (ou du simulateur) pour cette série, si disponibles. */
   sensor?: SetSensorSummary;
 }
@@ -332,6 +334,7 @@ const mapHistoryExercise = (raw: any): HistoryExercise => {
         weight: Math.max(0, toNumber(s?.weight, 0)),
         completedAt: String(s?.completedAt ?? ''),
         sensor: s?.sensor ?? undefined,
+        ...(s?.toFailure === true ? { toFailure: true } : {}),
       }))
     : undefined;
 

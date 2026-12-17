@@ -7,6 +7,7 @@ import { DETECTOR_SETTINGS } from './repDetector';
 import { calculateAmplitudeFactor, calculateMPIScores, calculateRegularityFactor } from '../mpiFormulas';
 import { REP_FLAGS, parseTempo, tempoAdherence, type RepEvent } from './protocol';
 import type { TransportKind } from './types';
+import { estimateReserve, type RepReserve } from '../strength/oneRm';
 
 const G = 9.81;
 
@@ -39,6 +40,8 @@ export interface SetSensorSummary {
   /** Power Index de la série (null sans poids de corps). */
   mpi: { basic: number; advanced: number } | null;
   repVelocities: number[];
+  /** Reps qu'il restait avant l'échec, d'après le ralentissement de la barre (si l'exercice est connu). */
+  reserve?: RepReserve | null;
 }
 
 export interface LiveMetrics {
@@ -83,7 +86,7 @@ const avg = (values: number[]) => (values.length ? values.reduce((a, b) => a + b
 
 export function analyzeSet(
   events: RepEvent[],
-  options: { loadKg: number; tempo?: string | null; bodyWeightKg?: number | null; source: TransportKind }
+  options: { loadKg: number; tempo?: string | null; bodyWeightKg?: number | null; source: TransportKind; exercise?: string }
 ): SetSensorSummary | null {
   if (events.length === 0) return null;
   const finalized = finalizeSetEventsDetailed(events);
@@ -140,6 +143,7 @@ export function analyzeSet(
     concentricS: round(avg(events.map((e) => e.concentricMs)) / 1000, 1),
     mpi,
     repVelocities: velocities.map((v) => round(v, 3)),
+    reserve: options.exercise ? estimateReserve(velocities, options.exercise, events.map((e) => (e.flags & REP_FLAGS.partial) !== 0)) : undefined,
   };
 }
 

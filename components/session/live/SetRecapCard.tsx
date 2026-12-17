@@ -9,11 +9,14 @@ import type { RepEvent } from '../../device/protocol';
 import { DETECTOR_SETTINGS } from '../../device/repDetector';
 import { fonts } from '../../../constants/theme';
 import { fmtSpeed, liveStats } from './liveStats';
+import type { RepReserve } from '../../strength/oneRm';
 
 export interface SetRecapData {
   events: RepEvent[];
   /** Vitesse pendant la montée de chaque rep (même ordre que events), ~50 Hz. */
   traces: number[][];
+  /** Reps qui restaient avant l'échec, d'après le ralentissement de la barre. */
+  reserve?: RepReserve | null;
 }
 
 const W = 320;
@@ -48,6 +51,19 @@ function SetRecapCard({ data }: { data: SetRecapData }) {
         <Stat value={`${meanRom} %`} label="amplitude" />
         <Stat value={String(partials)} label={partials > 1 ? 'demi-reps' : 'demi-rep'} warn={partials > 0} />
       </View>
+
+      {data.reserve && (
+        <View style={[styles.reserve, data.reserve.failure && styles.reserveFail]}>
+          <Text style={styles.reserveTitle}>{data.reserve.label}</Text>
+          <Text style={styles.reserveSub}>
+            {data.reserve.failure
+              ? 'Ta dernière rep est montée à la vitesse d’une rep maximale.'
+              : data.reserve.reps === null
+                ? 'La barre n’a pas encore ralenti : tu étais loin de ton max.'
+                : 'Estimé d’après le ralentissement de la barre, rep après rep.'}
+          </Text>
+        </View>
+      )}
 
       <View style={styles.tabs} accessibilityRole="tablist">
         <Tab label="Courbes de vitesse" on={tab === 'speed'} onPress={() => setTab('speed')} />
@@ -144,6 +160,10 @@ const styles = StyleSheet.create({
   stat: { flex: 1, paddingVertical: 10, borderRadius: 12, backgroundColor: '#F5F5F5', alignItems: 'center' },
   statValue: { color: '#1A1A1A', fontFamily: fonts.bold, fontSize: 17 },
   statLabel: { color: '#6B7280', fontFamily: fonts.regular, fontSize: 11 },
+  reserve: { padding: 12, borderRadius: 12, backgroundColor: '#E8F5E9', gap: 2 },
+  reserveFail: { backgroundColor: '#FFF1E0' },
+  reserveTitle: { color: '#192D19', fontFamily: fonts.bold, fontSize: 14 },
+  reserveSub: { color: '#4B5563', fontFamily: fonts.regular, fontSize: 12, lineHeight: 17 },
   tabs: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 12, backgroundColor: '#F0F0F0' },
   tab: { flex: 1, minHeight: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   tabOn: { backgroundColor: '#FFFFFF' },

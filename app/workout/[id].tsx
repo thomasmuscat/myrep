@@ -553,6 +553,8 @@ export default function WorkoutScreen() {
   const { motion, frame: liveFrame } = useLiveMotion(setIsLive && !!sensorSource);
   const tracesRef = useRef<number[][]>([]);
   const [lastRecap, setLastRecap] = useState<SetRecapData | null>(null);
+  /** Série menée à l'échec (case à cocher) : sert au 1RM estimé par les reps, avec ou sans boîtier. */
+  const [toFailure, setToFailure] = useState(false);
 
   // Indique au boîtier le début et la fin de chaque série (il ne compte que pendant une série).
   useEffect(() => {
@@ -580,12 +582,24 @@ export default function WorkoutScreen() {
     const events = setEventsRef.current;
     const traces = tracesRef.current;
     clearSetEvents();
-    setLastRecap(sensorSource && events.length ? { events: finalizeSetEvents(events), traces } : null);
-    if (reps <= 0) return undefined;
+    const failed = toFailure;
+    setToFailure(false);
+    if (reps <= 0) {
+      setLastRecap(null);
+      return undefined;
+    }
     const sensor = sensorSource && events.length
-      ? analyzeSet(events, { loadKg: weight ?? 0, tempo: currentExercise?.tempo, bodyWeightKg, source: sensorSource }) ?? undefined
+      ? analyzeSet(events, { loadKg: weight ?? 0, tempo: currentExercise?.tempo, bodyWeightKg, source: sensorSource, exercise: exerciseName }) ?? undefined
       : undefined;
-    const set = { setNumber, reps: Math.max(0, reps - (sensor?.setupMovements ?? 0)), weight: weight ?? 0, completedAt: new Date().toISOString(), sensor };
+    setLastRecap(sensorSource && events.length ? { events: finalizeSetEvents(events), traces, reserve: sensor?.reserve ?? null } : null);
+    const set = {
+      setNumber,
+      reps: Math.max(0, reps - (sensor?.setupMovements ?? 0)),
+      weight: weight ?? 0,
+      completedAt: new Date().toISOString(),
+      sensor,
+      ...(failed ? { toFailure: true } : {}),
+    };
     setPerformed(prev => {
       const index = prev.findIndex(e => e.name === exerciseName);
       if (index === -1) return [...prev, { name: exerciseName, sets: [set] }];
@@ -1327,6 +1341,7 @@ export default function WorkoutScreen() {
                 count={currentReps}
                 target={currentExercise?.reps || 0}
                 title={`${currentExercise?.name ?? ''} · ${currentExercise?.weight ?? 0} kg`}
+                exercise={currentExercise?.name ?? ''}
               />
             )}
 
@@ -1347,6 +1362,22 @@ export default function WorkoutScreen() {
               techniqueType={currentTechnique}
               liveMetrics={liveMetrics}
             />
+
+            <TouchableOpacity
+              style={[styles.failureToggle, toFailure && styles.failureToggleOn]}
+              onPress={() => setToFailure((v) => !v)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: toFailure }}
+              accessibilityLabel="Série menée à l'échec"
+            >
+              <View style={[styles.failureBox, toFailure && styles.failureBoxOn]}>
+                {toFailure && <Text style={styles.failureCheck}>✓</Text>}
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.failureTitle}>Série menée à l’échec</Text>
+                <Text style={styles.failureSub}>Coche si tu ne pouvais pas faire une rep de plus : sert à estimer ton 1RM.</Text>
+              </View>
+            </TouchableOpacity>
 
             <View style={styles.actionArea}>
               <TouchableOpacity
@@ -1447,6 +1478,25 @@ export default function WorkoutScreen() {
 }
 
 const styles = StyleSheet.create({
+  failureToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minHeight: 56,
+    marginTop: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+  },
+  failureToggleOn: { borderColor: '#648564', backgroundColor: '#E8F5E9' },
+  failureBox: { width: 24, height: 24, borderRadius: 7, borderWidth: 2, borderColor: '#8BAD8B', alignItems: 'center', justifyContent: 'center' },
+  failureBoxOn: { backgroundColor: '#648564', borderColor: '#648564' },
+  failureCheck: { color: '#FFFFFF', fontFamily: 'Inter-SemiBold', fontSize: 14, lineHeight: 16 },
+  failureTitle: { fontFamily: 'Inter-SemiBold', fontSize: 14, color: '#1A1A1A' },
+  failureSub: { fontFamily: 'Inter-Regular', fontSize: 12, lineHeight: 16, color: '#6B7280', marginTop: 2 },
   endSetEarlyButton: {
     marginTop: 12,
     alignSelf: 'center',
