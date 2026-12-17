@@ -11,9 +11,11 @@
  *    de mesure d'une rep à l'autre.
  * 3. Tant que la série n'a pas 2 reps semblables, on part de la référence mémorisée pour cet
  *    exercice (séances précédentes), sinon du plus grand mouvement vu.
- * 4. Si toute la série est nettement plus courte que la référence mémorisée (< 60 %), on garde la
- *    référence mémorisée : ce sont des demi-reps. La série suivante, elle, repart de ce qui a été
- *    réellement mesuré, pour que la référence ne reste jamais coincée sur une ancienne valeur.
+ * 4. Si la série est nettement plus courte que la référence mémorisée (< 60 %) :
+ *    - avec seulement 2 reps semblables, on garde la référence mémorisée : ce sont des demi-reps ;
+ *    - avec 3 reps semblables ou plus, c'est un AUTRE mouvement (autre exercice sous le même nom,
+ *      capteur déplacé, autre personne) : on prend la hauteur mesurée. Sinon toute la série serait
+ *      jetée ou comptée en demi-reps (bug vu sur des pompes après des squats).
  */
 
 /** Écart toléré entre deux reps « de même hauteur ». */
@@ -28,6 +30,22 @@ const median = (values: number[]) => {
   const mid = s.length >> 1;
   return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 };
+
+/** Nombre de reps semblables qu'il faut pour préférer la série à la référence mémorisée. */
+export const OVERRIDE_GROUP_SIZE = 3;
+
+/** Groupe des reps pleines de la série : hauteur (médiane) et nombre de reps, ou null. */
+export function confirmedGroup(amplitudes: number[], tolerance = SAME_HEIGHT_TOLERANCE): { median: number; size: number } | null {
+  const sorted = amplitudes.filter((a) => a > 0).sort((a, b) => b - a);
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const anchor = sorted[i];
+    if (sorted[i + 1] >= anchor * (1 - tolerance)) {
+      const group = sorted.filter((a) => a >= anchor * FULL_GROUP_RATIO && a <= anchor * (1 + tolerance));
+      return { median: median(group), size: group.length };
+    }
+  }
+  return null;
+}
 
 /** Amplitude des reps complètes de la série, ou null s'il n'y a pas encore 2 reps semblables. */
 export function confirmedReference(amplitudes: number[], tolerance = SAME_HEIGHT_TOLERANCE): number | null {
@@ -45,9 +63,9 @@ export function confirmedReference(amplitudes: number[], tolerance = SAME_HEIGHT
 
 /** Référence à utiliser pour classer les reps d'une série. */
 export function referenceFor(amplitudes: number[], prior: number | null): number | null {
-  const confirmed = confirmedReference(amplitudes);
+  const group = confirmedGroup(amplitudes);
   const known = prior && prior > 0 ? prior : null;
-  if (confirmed === null) return known ?? (amplitudes.length ? Math.max(...amplitudes) : null);
-  if (known && confirmed < known * SHORT_SET_RATIO) return known;
-  return confirmed;
+  if (group === null) return known ?? (amplitudes.length ? Math.max(...amplitudes) : null);
+  if (known && group.median < known * SHORT_SET_RATIO && group.size < OVERRIDE_GROUP_SIZE) return known;
+  return group.median;
 }

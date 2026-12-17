@@ -15,7 +15,7 @@
  * - les mouvements horizontaux, la marche et les petits chocs disparaissent d'eux-mêmes : seule
  *   la composante verticale est gardée, et ils restent sous le seuil.
  */
-import { confirmedReference, referenceFor } from './amplitudeReference';
+import { confirmedGroup, confirmedReference, OVERRIDE_GROUP_SIZE, referenceFor, SHORT_SET_RATIO } from './amplitudeReference';
 import { MOTION_SETTLE_MS, MotionFilter, positionGainAt, velocityGainAt, type MotionState } from './motionFilter';
 import { REP_FLAGS, type RepEvent } from './protocol';
 import type { AccelSample, DetectorOptions } from './repDetector';
@@ -59,7 +59,7 @@ export class CycleRepDetector {
   private readonly filter = new MotionFilter();
   private readonly buf: MotionState[] = [];
   private readonly dir: 1 | -1;
-  private readonly prior: number | null;
+  private prior: number | null;
   private mode: Mode = 'start';
   private runMin: Extreme | null = null;
   private runMax: Extreme | null = null;
@@ -73,6 +73,12 @@ export class CycleRepDetector {
   private count = 0;
   private hadFullRep = false;
   private firstT: number | null = null;
+  /**
+   * Mouvements écartés UNIQUEMENT parce qu'ils sont petits par rapport à la référence mémorisée.
+   * S'ils se répètent à la même hauteur, la référence ne correspond pas à ce mouvement : on les
+   * compte finalement (voir maybeOverridePrior).
+   */
+  private pending: { event: RepEvent; ampFiltered: number }[] = [];
 
   constructor(private readonly options: DetectorOptions = {}) {
     this.dir = options.concentricDirection ?? 1;
@@ -206,14 +212,8 @@ export class CycleRepDetector {
       meanVelocity: round(meanVelocity),
       romPercent: ref ? Math.round(romPercent) : null,
     });
-    if (kind === 'ignored') return;
-
-    this.count++;
-    if (kind === 'rep') this.hadFullRep = true;
-    this.amplitudesFiltered.push(ampFiltered);
-    this.amplitudes.push(romM);
     const event: RepEvent = {
-      index: this.count,
+      index: 0,
       deviceTimeMs: Math.round(top.t),
       concentricMs: Math.round(concentricMs),
       eccentricMs: prevTop ? Math.round(Math.max(0, bottom.t - prevTop.t)) : 0,
@@ -225,10 +225,53 @@ export class CycleRepDetector {
       romM: round(romM),
       priorRomM: this.prior,
     };
-    this.options.onRep?.(event);
+    if (kind === 'ignored') {
+      const byReference = reason === 'geste de mise en place' || reason === 'trop petit par rapport à tes reps';
+      if (byReference && this.prior) {
+        this.pending.push({ event, ampFiltered });
+        if (this.pending.length > 8) this.pending.shift();
+        this.maybeOverridePrior();
+      }
+      return;
+    }
+    this.accept(event, kind, ampFiltered);
+  }
+
+  private accept(event: RepEvent, kind: 'rep' | 'partial', ampFiltered: number) {
+    this.count++;
+    if (kind === 'rep') this.hadFullRep = true;
+    this.amplitudesFiltered.push(ampFiltered);
+    this.amplitudes.push(event.romM as number);
+    this.options.onRep?.({ ...event, index: this.count });
 
     this.reference = referenceFor(this.amplitudes, this.prior);
     const confirmed = confirmedReference(this.amplitudes);
     if (confirmed !== null) this.options.onReference?.(round(confirmed));
+  }
+
+  /**
+   * La référence mémorisée vient d'un autre mouvement (même nom d'exercice, capteur déplacé, autre
+   * personne) : au moins 3 mouvements de même hauteur, tous nettement plus petits. On l'abandonne
+   * pour cette série et on compte ces mouvements (le compteur rattrape d'un coup).
+   */
+  private maybeOverridePrior() {
+    if (!this.prior) return;
+    const all = [...this.amplitudes, ...this.pending.map((x) => x.event.romM as number)];
+    const group = confirmedGroup(all);
+    if (!group || group.size < OVERRIDE_GROUP_SIZE || group.median >= this.prior * SHORT_SET_RATIO) return;
+    this.prior = null;
+    this.reference = group.median;
+    const waiting = this.pending.sort((a, b) => a.event.deviceTimeMs - b.event.deviceTimeMs);
+    this.pending = [];
+    for (const { event, ampFiltered } of waiting) {
+      const romPercent = ((event.romM as number) / group.median) * 100;
+      if (romPercent < CYCLE_SETTINGS.ignorePercent) continue;
+      const kind = romPercent < CYCLE_SETTINGS.partialPercent ? 'partial' : 'rep';
+      this.accept(
+        { ...event, romPercent: Math.round(Math.min(150, romPercent)), flags: kind === 'partial' ? REP_FLAGS.partial : 0, priorRomM: null },
+        kind,
+        ampFiltered
+      );
+    }
   }
 }

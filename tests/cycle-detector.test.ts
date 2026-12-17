@@ -110,3 +110,17 @@ test('affichage en direct : pas de dérive quand le boîtier tourne', () => {
   assert.ok(deepest.length >= 5, `${deepest.length} reps vues`);
   for (const d of deepest.slice(1)) assert.ok(d > 0.75 && d <= 1.25, `profondeur ${deepest.map((x) => x.toFixed(2))}`);
 });
+
+test('référence d\'un autre mouvement (pompes après des squats, même nom) : la série est comptée', () => {
+  for (const seed of [1, 2, 3]) {
+    const segs = [...lead.slice(0, 1), ...Array.from({ length: 10 }, (_, i) => rep(0.28 * (1 + 0.06 * Math.sin(seed + i)), 0.45, 0.5, { topPauseS: 0.1, bottomPauseS: 0 })), ...tail.slice(0, 1)];
+    const { samples, truth } = signal(segs, seed);
+    const reps: RepEvent[] = [];
+    const det = new CycleRepDetector({ referenceRomM: 0.5, onRep: (e: RepEvent) => reps.push(e) });
+    for (let i = 0; i < samples.length; i += 10) det.push(samples.slice(i, i + 10));
+    det.flush();
+    const final = finalizeSetEvents(reps);
+    assert.equal(final.length, truth.length, `graine ${seed} : ${final.length} reps`);
+    assert.equal(final.filter((r) => r.flags & REP_FLAGS.partial).length, 0, `graine ${seed} : fausses demi-reps`);
+  }
+});

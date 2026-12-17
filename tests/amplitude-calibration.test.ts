@@ -21,8 +21,10 @@ test('référence : la plus grande amplitude répétée, pas un mouvement isolé
   // Avant confirmation : on part de la mémoire, sinon du plus grand mouvement.
   assert.equal(referenceFor([0.3], 0.32), 0.32);
   assert.equal(referenceFor([0.3], null), 0.3);
-  // Série entière deux fois plus courte que d'habitude : ce sont des demi-reps.
-  assert.equal(referenceFor([0.22, 0.21, 0.23], 0.45), 0.45);
+  // Deux reps deux fois plus courtes que d'habitude : ce sont des demi-reps.
+  assert.equal(referenceFor([0.22, 0.21], 0.45), 0.45);
+  // Trois ou plus, à la même hauteur : c'est un autre mouvement (pompes après des squats…).
+  assert.equal(referenceFor([0.22, 0.21, 0.23], 0.45), 0.22);
   // Ancienne référence un peu différente : la série actuelle l'emporte (elle peut descendre).
   assert.ok(Math.abs((referenceFor([0.38, 0.37, 0.39], 0.45) ?? 0) - 0.38) < 0.011);
 });
