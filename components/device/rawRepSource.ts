@@ -2,7 +2,7 @@
  * Relie le flux brut de l'accéléromètre (paquets Bluetooth ou simulateur) à l'algorithme de
  * détection : un détecteur par série, amplitude de référence mémorisée par exercice.
  */
-import type { AccelSample, MovementVerdict } from './repDetector';
+import type { AccelSample, DetectorTuning, MovementVerdict } from './repDetector';
 import { CycleRepDetector } from './cycleDetector';
 import type { AccelPacket, RepEvent } from './protocol';
 import type { SetConfig } from './types';
@@ -41,9 +41,15 @@ export function concentricDirectionFor(_exerciseName: string): 1 | -1 {
   return 1;
 }
 
+/** Étalonnage d'un exercice (5 reps connues, voir calibration.ts), s'il y en a un. */
+export interface CalibrationLookup {
+  get(exerciseName: string): { tuning: DetectorTuning; romM: number } | null;
+}
+
 export interface RawRepSourceOptions {
   onRep: (event: RepEvent) => void;
   store: ReferenceStore;
+  calibrations?: CalibrationLookup;
 }
 
 export class RawRepSource {
@@ -82,9 +88,11 @@ export class RawRepSource {
     const name = config.exerciseName;
     this.exerciseName = name;
     this.lostPackets = 0;
+    const calibration = this.options.calibrations?.get(name) ?? null;
     this.detector = new CycleRepDetector({
       concentricDirection: concentricDirectionFor(name),
-      referenceRomM: this.options.store.get(name),
+      referenceRomM: this.options.store.get(name) ?? calibration?.romM ?? null,
+      tuning: calibration?.tuning ?? null,
       onRep: (event) => this.options.onRep(event),
       onVerdict: (verdict) => this.verdictListeners.forEach((l) => l(verdict)),
       onReference: (rom) => this.options.store.set(name, rom),

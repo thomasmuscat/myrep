@@ -11,6 +11,7 @@ import { BleTransport } from './bleTransport';
 import { SimulatorTransport, SIMULATED_DEVICE } from './simulatorTransport';
 import { DeviceState, type RepEvent } from './protocol';
 import { RawRepSource, type ReferenceStore } from './rawRepSource';
+import { combineCalibrations, type CalibrationResult } from './calibration';
 import type {
   Availability,
   ConnectedDevice,
@@ -48,6 +49,33 @@ function persistentReferenceStore(): ReferenceStore {
     },
   };
 }
+const CALIBRATION_KEY = 'myrep.calibration.v1';
+
+/** Étalonnages par exercice (« 5 reps connues »), sauvegardés sur le téléphone. */
+function persistentCalibrationStore() {
+  let values: Record<string, CalibrationResult[]> = {};
+  AsyncStorage.getItem(CALIBRATION_KEY)
+    .then((raw) => {
+      if (raw) values = { ...JSON.parse(raw), ...values };
+    })
+    .catch(() => undefined);
+  const key = (name: string) => name.trim().toLowerCase();
+  const save = () => AsyncStorage.setItem(CALIBRATION_KEY, JSON.stringify(values)).catch(() => undefined);
+  return {
+    list: (name: string): CalibrationResult[] => values[key(name)] ?? [],
+    add: (result: CalibrationResult) => {
+      values = { ...values, [key(result.exercise)]: [...(values[key(result.exercise)] ?? []), result].slice(-5) };
+      save();
+    },
+    remove: (name: string) => {
+      const { [key(name)]: _removed, ...rest } = values;
+      values = rest;
+      save();
+    },
+    get: (name: string) => combineCalibrations(values[key(name)] ?? []),
+  };
+}
+
 const SCAN_TIMEOUT_MS = 8000;
 
 export interface DeviceSnapshot {
@@ -78,8 +106,10 @@ class DeviceManagerImpl {
   private restored = false;
   /** Comptage des répétitions à partir des mesures brutes de l'accéléromètre. */
   private readonly references = persistentReferenceStore();
+  private readonly calibrations = persistentCalibrationStore();
   readonly raw = new RawRepSource({
     store: this.references,
+    calibrations: this.calibrations,
     onRep: (event) => this.repListeners.forEach((l) => l(event, this.snapshot.mode)),
   });
 
@@ -249,9 +279,23 @@ class DeviceManagerImpl {
       .sort((a, b) => a.exercise.localeCompare(b.exercise, 'fr'));
   }
 
-  /** Oublie l'amplitude d'un exercice : elle sera réapprise dès les 2 premières reps semblables. */
+  /** Oublie l'amplitude et l'étalonnage d'un exercice : ils seront réappris. */
   forgetAmplitude(exercise: string) {
     this.references.remove?.(exercise);
+    this.calibrations.remove(exercise);
+  }
+
+  /** Enregistre un étalonnage réussi : il règle le comptage de cet exercice dès la prochaine série. */
+  saveCalibration(result: CalibrationResult) {
+    if (!result.ok) return;
+    this.calibrations.add(result);
+    const combined = this.calibrations.get(result.exercise);
+    if (combined) this.references.set(result.exercise, combined.romM);
+  }
+
+  /** Étalonnages enregistrés pour un exercice (les 5 derniers). */
+  calibrationsFor(exercise: string): CalibrationResult[] {
+    return this.calibrations.list(exercise);
   }
 
   /** Recalibrer = oublier l'amplitude apprise de l'exercice en cours : elle sera réapprise. */

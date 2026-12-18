@@ -30,6 +30,9 @@ export interface LabRecording {
   /** Mesures : [t (ms), x, y, z (g)]. */
   samples: [number, number, number, number][];
   labels: LabLabel[];
+  /** Étalonnage : nombre de reps que la série contient (connu d'avance, sans annotations). */
+  expectedReps?: number;
+  kind?: 'calibration' | 'libre';
   /** Décisions de l'algorithme pendant l'enregistrement (pour mémoire). */
   detected: MovementVerdict[];
   notes?: string;
@@ -71,7 +74,7 @@ export function scoreRecording(recording: LabRecording): RecordingScore {
   detector.flush();
   const finalReps = finalizeSetEvents(reps);
 
-  const expectedReps = recording.labels.filter((l) => l.kind === 'rep' || l.kind === 'partial').length;
+  const expectedReps = recording.expectedReps ?? recording.labels.filter((l) => l.kind === 'rep' || l.kind === 'partial').length;
   const expectedPartials = recording.labels.filter((l) => l.kind === 'partial').length;
   const detectedPartials = finalReps.filter((r) => (r.flags & REP_FLAGS.partial) !== 0).length;
   return {

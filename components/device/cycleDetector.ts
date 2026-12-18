@@ -103,8 +103,12 @@ export class CycleRepDetector {
 
   private hysteresis(): number {
     const recent = this.amplitudesFiltered.slice(-4).sort((a, b) => a - b);
-    const typical = recent.length ? recent[Math.floor(recent.length / 2)] : 0;
-    return Math.max(CYCLE_SETTINGS.minHysteresisM, CYCLE_SETTINGS.hysteresisRatio * typical);
+    const tuning = this.options.tuning;
+    // Avant la 1re rep : l'amplitude apprise en étalonnage, s'il y en a une.
+    const typical = recent.length ? recent[Math.floor(recent.length / 2)] : tuning?.typicalFilteredM ?? 0;
+    const ratio = tuning?.hysteresisRatio ?? CYCLE_SETTINGS.hysteresisRatio;
+    const min = tuning?.minHysteresisM ?? CYCLE_SETTINGS.minHysteresisM;
+    return Math.max(min, ratio * typical);
   }
 
   private step(sample: AccelSample) {

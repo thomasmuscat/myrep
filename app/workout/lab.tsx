@@ -1,6 +1,11 @@
 /**
  * Mode labo : pour régler l'algorithme sur de vraies séries.
  *
+ * Par défaut : ÉTALONNAGE (components/lab/CalibrationFlow.tsx) — tu choisis l'exercice et un
+ * nombre de reps, tu fais tes reps sans toucher au téléphone, l'app sait qu'il y en a N et règle
+ * le comptage de cet exercice.
+ *
+ * Mode avancé « enregistrement libre » (ci-dessous) :
  * 1. Tu choisis l'exercice et tu lances l'enregistrement.
  * 2. Tu fais ta série ; à chaque mouvement, tu appuies sur ce que TU as fait (rep complète,
  *    demi-rep, parasite). L'algorithme compte en parallèle.
@@ -8,7 +13,7 @@
  *    pour l'envoyer : il sert à améliorer l'algorithme.
  */
 import { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { ArrowLeft, Circle, Download, FlaskConical, Square } from 'lucide-react-native';
@@ -17,6 +22,8 @@ import { DeviceManager, useDevice } from '@/components/device/DeviceManager';
 import { SIM_SCENARIOS } from '@/components/device/simulatorTransport';
 import type { MovementVerdict } from '@/components/device/repDetector';
 import { addSamples, createRecording, scoreRecording, type LabelKind, type LabRecording, type RecordingScore } from '@/components/device/labRecording';
+import { exportRecording } from '@/components/lab/exportRecording';
+import CalibrationFlow from '@/components/lab/CalibrationFlow';
 
 const LABELS: { kind: LabelKind; text: string; color: string }[] = [
   { kind: 'rep', text: 'Rep complète', color: colors.primary },
@@ -30,34 +37,11 @@ const VERDICT_TEXT: Record<MovementVerdict['kind'], string> = {
   ignored: 'Ignoré',
 };
 
-async function exportRecording(recording: LabRecording) {
-  const name = `myrep-labo-${recording.exercise.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-${recording.createdAt.slice(0, 19).replace(/[:T]/g, '-')}.json`;
-  const content = JSON.stringify(recording);
-  if (Platform.OS === 'web') {
-    const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = name;
-    link.click();
-    URL.revokeObjectURL(url);
-    return;
-  }
-  const { File, Paths } = await import('expo-file-system');
-  const Sharing = await import('expo-sharing');
-  const file = new File(Paths.cache, name);
-  file.create({ overwrite: true });
-  file.write(content);
-  if (await Sharing.isAvailableAsync()) {
-    await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: 'Envoyer l\'enregistrement' });
-  } else {
-    Alert.alert('Enregistrement', `Fichier enregistré : ${file.uri}`);
-  }
-}
-
 export default function LabScreen() {
   const device = useDevice();
   const connected = device.status === 'connected' && device.device;
   const isSimulator = device.device?.transport === 'simulator';
+  const [mode, setMode] = useState<'calib' | 'free'>('calib');
   const [exercise, setExercise] = useState('Squat');
   const [recording, setRecording] = useState(false);
   const [verdicts, setVerdicts] = useState<MovementVerdict[]>([]);
@@ -138,6 +122,21 @@ export default function LabScreen() {
           </View>
         ) : (
           <>
+            <View style={styles.modes} accessibilityRole="tablist">
+              {([['calib', 'Étalonner un exercice'], ['free', 'Enregistrement libre']] as const).map(([id, text]) => (
+                <TouchableOpacity
+                  key={id}
+                  style={[styles.modeItem, mode === id && styles.modeOn]}
+                  onPress={() => !recording && setMode(id)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: mode === id }}
+                >
+                  <Text style={[styles.modeText, mode === id && styles.modeTextOn]}>{text}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            {mode === 'calib' ? <CalibrationFlow /> : (
+            <>
             <View style={styles.card}>
               <Text style={styles.label}>Exercice</Text>
               <TextInput
@@ -232,6 +231,8 @@ export default function LabScreen() {
                 <Text style={styles.hint}>Envoie ce fichier pour régler l'algorithme sur tes vraies séries.</Text>
               </View>
             )}
+            </>
+            )}
           </>
         )}
       </ScrollView>
@@ -271,4 +272,9 @@ const styles = StyleSheet.create({
   verdictDetail: { flex: 1, fontFamily: fonts.regular, fontSize: 13, color: colors.text },
   resultHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   resultTitle: { flex: 1, fontFamily: fonts.semibold, fontSize: 16, color: colors.text },
+  modes: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: 14, backgroundColor: '#E8ECE8' },
+  modeItem: { flex: 1, minHeight: 44, borderRadius: 11, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  modeOn: { backgroundColor: colors.surface },
+  modeText: { fontFamily: fonts.bold, fontSize: 13, color: '#4B5563', textAlign: 'center' },
+  modeTextOn: { color: colors.primaryDeep },
 });

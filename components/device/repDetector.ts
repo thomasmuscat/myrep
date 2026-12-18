@@ -89,6 +89,16 @@ const ACTIVE_FRACTION = 0.08;
 /** Signal conservé (ms) : assez pour le filtre et la plus longue phase. */
 const BUFFER_MS = 16000;
 
+/** Réglages propres à un exercice, trouvés en étalonnage (5 reps connues). */
+export interface DetectorTuning {
+  /** Seuil de détection = cette part de l'amplitude habituelle (position filtrée). */
+  hysteresisRatio: number;
+  /** Seuil minimal (m, position filtrée). */
+  minHysteresisM: number;
+  /** Amplitude habituelle d'une rep en position filtrée (m) : seuil juste dès la 1re rep. */
+  typicalFilteredM: number;
+}
+
 export interface DetectorOptions {
   /** +1 si l'effort fait MONTER le boîtier (cas normal : boîtier sur la charge), -1 s'il le fait descendre. */
   concentricDirection?: 1 | -1;
@@ -98,6 +108,8 @@ export interface DetectorOptions {
   onVerdict?: (verdict: MovementVerdict) => void;
   /** Appelé quand une nouvelle amplitude de référence a été apprise. */
   onReference?: (romM: number) => void;
+  /** Réglages appris par étalonnage pour cet exercice (voir calibration.ts). */
+  tuning?: DetectorTuning | null;
   /** Diagnostic : chaque phase détectée (montée = 1, descente = -1). */
   onPhase?: (phase: { dir: 1 | -1; startMs: number; endMs: number }) => void;
 }
